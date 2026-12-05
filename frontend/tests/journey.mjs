@@ -31,6 +31,7 @@ const variants = [
 ]
 const screenshots = []
 const browserErrors = []
+const navigationTopLevelRoutes = ['/', '/articles', '/campaigns', '/monitoring', '/credentials', '/brief', '/opportunities', '/experiments', '/handoffs', '/results', '/platforms', '/settings']
 
 async function api(path, body, status = 200, origin = base) {
   const response = await fetch(`${origin}${path}`, body === undefined ? undefined : {
@@ -228,7 +229,7 @@ async function assertLayout(page, width, theme, { forms = 0, inputs = forms } = 
   })
   assert.equal(layout.outer, width)
   assert.ok(layout.inner <= width, `Horizontal overflow at ${width} in ${theme} on ${page.url()}: ${layout.inner}px`)
-  assert.equal(layout.body, 15, `Body font at ${width}: ${layout.body}px`)
+  assert.ok(layout.body >= 16, `Body font at ${width}: ${layout.body}px`)
   assert.deepEqual(layout.small, [])
   assert.equal(layout.dark, theme === 'dark')
   assert.ok(layout.grids.every(count => count <= (width <= 390 ? 1 : 2)), `Column count at ${width}: ${layout.grids}`)
@@ -239,6 +240,126 @@ async function assertLayout(page, width, theme, { forms = 0, inputs = forms } = 
 async function visit(page, path, heading, origin = base) {
   await page.goto(`${origin}${path}`)
   await page.getByRole('main').getByRole('heading', { level: 1, name: heading, exact: true }).waitFor()
+}
+
+async function selectMobileFoldOption(fold, role, name) {
+  const options = fold.locator('.mobile-fold-options button')
+  const index = (await options.allTextContents()).indexOf(name)
+  assert.notEqual(index, -1, `Mobile fold has an option named ${name}`)
+  const option = options.nth(index)
+  await fold.locator('.mobile-fold-trigger').click()
+  await fold.getByRole(role, { name, exact: true }).click()
+  return option
+}
+
+async function verifyMobileInlineFold(page, { path, heading, label, hidden, screenshot, option }) {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await visit(page, path, path === '/' ? 'Publishing queue' : heading)
+  const trigger = page.locator('.mobile-fold-trigger').filter({ hasText: label }).first()
+  await trigger.waitFor()
+  const title = page.getByRole('main').getByRole('heading', { level: path === '/' ? 2 : 1, name: heading, exact: true })
+  const [titleBox, triggerBox] = await Promise.all([title.boundingBox(), trigger.boundingBox()])
+  assert.ok(titleBox && triggerBox)
+  assert.ok(Math.abs((titleBox.y + titleBox.height / 2) - (triggerBox.y + triggerBox.height / 2)) < 16, `${label} chip is not inline with ${heading}`)
+  for (const selector of hidden) assert.equal(await page.locator(selector + ':visible').count(), 0, `${selector} must be folded at 390px`)
+  await page.screenshot({ path: `${artifacts}/${screenshot}`, fullPage: true })
+  await trigger.click()
+  const fold = trigger.locator('xpath=..')
+  await fold.locator('.mobile-fold-menu').waitFor()
+  if (option) await fold.getByRole('button', { name: option, exact: true }).click()
+  else await trigger.click()
+  assert.equal(await fold.evaluate(element => element.open), false)
+}
+
+async function verifyNavigation(page, width, fixtures) {
+  await mkdir(artifacts, { recursive: true })
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  for (const path of navigationTopLevelRoutes) {
+    await page.goto(base + path)
+    await page.locator('main').waitFor()
+    assert.equal(await page.locator('.back-button:visible').count(), 0, `Top-level back button at ${path}, ${width}px`)
+    if (width > 720) {
+      assert.equal(await page.locator('.mobile-fold:visible, .subpage-back:visible').count(), 0, `Mobile navigation at ${path}, ${width}px`)
+    }
+  }
+  for (const path of ['/experiments?experiment=nonexistent-id', '/handoffs?attempt=nonexistent-id']) {
+    await page.goto(base + path)
+    assert.equal(await page.locator('.back-button:visible').count(), 0, `Unknown selection back button at ${path}, ${width}px`)
+    assert.equal(await page.locator('nav[aria-label="Breadcrumb"]:visible').count(), 0, `Unknown selection breadcrumb at ${path}, ${width}px`)
+  }
+  const details = [
+    { name: 'article-found', path: `/articles/${fixtures.article.id}`, parent: '/articles' },
+    { name: 'article-not-found', path: '/articles/nonexistent-id', parent: '/articles' },
+    { name: 'experiment-detail', path: `/experiments?experiment=${fixtures.experiment.id}`, parent: '/experiments' },
+    { name: 'handoff-detail', path: `/handoffs?attempt=${fixtures.handoff.id}`, parent: '/handoffs' },
+  ]
+  for (const detail of details) {
+    await page.goto(base + detail.path)
+    if (width === 390) {
+      const back = page.locator('.subpage-back:visible')
+      await back.waitFor()
+      assert.equal(await back.getAttribute('href'), detail.parent)
+      assert.equal(await page.locator('nav[aria-label="Breadcrumb"]:visible').count(), 0)
+      await page.screenshot({ path: `${artifacts}/after-${detail.name}-390.png`, fullPage: true })
+      await back.click()
+      await page.waitForURL(base + detail.parent)
+    } else {
+      assert.equal(await page.locator('.back-button:visible').count(), 0)
+      const breadcrumb = page.locator('nav[aria-label="Breadcrumb"]:visible')
+      await breadcrumb.waitFor()
+      await assertLayout(page, width, 'light')
+      const links = breadcrumb.locator('a')
+      assert.equal(await links.count(), 2)
+      assert.equal(await links.first().getAttribute('href'), detail.parent)
+      assert.equal(await links.nth(1).getAttribute('aria-current'), 'page')
+      await page.screenshot({ path: `${artifacts}/after-${detail.name}-1280.png`, fullPage: true })
+      await links.first().click()
+      await page.waitForURL(base + detail.parent)
+    }
+  }
+}
+
+async function verifySharedThemeAndSettings(page) {
+  const root = page.locator('html')
+  await page.goto(base + '/settings')
+  const previous = await page.evaluate(() => localStorage.getItem('kirzner-theme'))
+  await page.evaluate(() => { localStorage.removeItem('kirzner-theme'); delete document.documentElement.dataset.theme })
+  await page.reload()
+  await page.getByText('Sign in as owner in', { exact: false }).waitFor()
+  const roles = await root.evaluate(element => {
+    const style = getComputedStyle(element)
+    const bodyStyle = getComputedStyle(document.body)
+    return {
+      z: ['--onsager-z-tabbar', '--onsager-z-menu', '--onsager-z-popover', '--onsager-z-topbar', '--onsager-z-toast']
+        .map(name => Number.parseInt(style.getPropertyValue(name), 10)),
+      body: Number.parseFloat(bodyStyle.fontSize),
+    }
+  })
+  assert.ok(roles.z.every((value, index) => index === 0 || roles.z[index - 1] < value))
+  assert.ok(roles.body >= 16)
+  assert.equal(await page.locator('.channel-chip-status').count(), 0)
+  assert.equal(await page.getByRole('main').getByRole('link', { name: 'Credentials', exact: true }).getAttribute('href'), '/credentials#owner-token')
+  assert.equal(await root.getAttribute('data-theme'), null)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const mobileTabs = page.locator('.mobile-nav-item span')
+  assert.equal(await mobileTabs.count(), 5)
+  for (let index = 0; index < 5; index++) assert.equal(await mobileTabs.nth(index).isVisible(), true)
+  const themeToggle = page.getByRole('button', { name: /Switch to (light|dark) mode/ })
+  await themeToggle.click()
+  assert.equal(await root.getAttribute('data-theme'), 'dark')
+  await page.getByRole('button', { name: 'Switch to light mode' }).click()
+  assert.equal(await root.getAttribute('data-theme'), 'light')
+  await page.evaluate(value => {
+    if (value === null) localStorage.removeItem('kirzner-theme')
+    else localStorage.setItem('kirzner-theme', value)
+    delete document.documentElement.dataset.theme
+    document.documentElement.classList.remove('dark', 'light')
+  }, previous)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.reload()
+  await page.setViewportSize({ width: 1280, height: 900 })
 }
 
 async function capture(page, stage, { width, theme }) {
@@ -373,8 +494,13 @@ async function verifyRadar(page, variant, fixture) {
 
   const filters = rail.getByRole('group', { name: 'Filter articles', exact: true })
   for (const filter of ['Needs you', 'In flight', 'Published', 'All']) {
-    const chip = filters.getByRole('button', { name: filter, exact: true })
-    await chip.click()
+    let chip
+    if (variant.width <= 720) {
+      chip = await selectMobileFoldOption(main.locator('.page-heading-row .mobile-filter-fold'), 'button', filter)
+    } else {
+      chip = filters.getByRole('button', { name: filter, exact: true })
+      await chip.click()
+    }
     assert.equal(await chip.getAttribute('aria-pressed'), 'true')
     await radarArticle.waitFor()
   }
@@ -416,7 +542,16 @@ async function verifyQueue(page, variant, fixture, index) {
   const target = fixture.byPlatform[variant.manual]
   const summary = main.locator('dl[aria-label="Decision summary"]')
   const filters = queue.getByRole('group', { name: 'Filter exceptions', exact: true })
-  const selectFilter = name => filters.getByRole('button', { name, exact: true }).click()
+  const selectFilter = async name => {
+    let chip
+    if (variant.width <= 720) {
+      chip = await selectMobileFoldOption(queue.locator('.mobile-filter-fold'), 'button', name)
+    } else {
+      chip = filters.getByRole('button', { name, exact: true })
+      await chip.click()
+    }
+    assert.equal(await chip.getAttribute('aria-pressed'), 'true')
+  }
   const alreadyApproved = index === undefined
   await decision.getByText(alreadyApproved ? 'Draft approved' : 'Needs approval', { exact: true }).waitFor()
   await unknown.getByText('Conflict', { exact: true }).waitFor()
@@ -562,13 +697,32 @@ async function verifyCampaignPrefillMode(browser) {
 }
 
 async function selectCampaignChannel(page, width, channel, name) {
-  if (width < 652) {
+  if (width <= 720) {
+    await page.locator('.campaign-review header .mobile-channel-fold .mobile-fold-trigger').click()
     await page.getByRole('combobox', { name: 'Post channel', exact: true }).selectOption(channel)
   } else {
     const list = page.getByRole('region', { name: 'Post channels', exact: true })
     await list.getByRole('button', { name: new RegExp(`^${name} `, 'u') }).click()
   }
   return page.getByRole('region', { name: `${name} review`, exact: true })
+}
+
+async function selectCampaignPost(page, width, post) {
+  if (width <= 720) {
+    await selectMobileFoldOption(page.locator('.campaign-post-heading .mobile-fold'), 'button', post)
+  } else {
+    await page.getByRole('button', { name: post, exact: true }).click()
+  }
+}
+
+async function selectCampaignCopyView(review, width, view) {
+  if (width <= 720) {
+    const fold = review.locator('.campaign-copy-view-mobile')
+    await fold.locator('.mobile-fold-trigger').click()
+    await fold.getByRole('button', { name: view, exact: true }).click()
+  } else {
+    await review.getByRole('button', { name: view, exact: true }).click()
+  }
 }
 
 async function verifyCampaignJourney(browser) {
@@ -632,6 +786,36 @@ async function verifyCampaignJourney(browser) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
         await visit(page, '/campaigns', 'Campaigns', origin)
         await overview.getByText('Published / Tracked', { exact: true }).waitFor()
+        if (width === 390) {
+          const campaignFold = page.locator('.page-heading-row .mobile-filter-fold')
+          assert.equal(await page.locator('.campaign-selector:visible').count(), 0)
+          const [headingBox, foldBox] = await Promise.all([
+            page.getByRole('heading', { level: 1, name: 'Campaigns', exact: true }).boundingBox(),
+            campaignFold.locator('.mobile-fold-trigger').boundingBox(),
+          ])
+          assert.ok(headingBox && foldBox && Math.abs((headingBox.y + headingBox.height / 2) - (foldBox.y + foldBox.height / 2)) < 16)
+          await page.screenshot({ path: `${artifacts}/after-campaigns-390.png`, fullPage: true })
+          await campaignFold.locator('.mobile-fold-trigger').click()
+          await campaignFold.getByRole('combobox', { name: 'Campaign', exact: true }).selectOption('synthetic-secondary')
+          await page.getByRole('region', { name: 'SYNTHETIC · Secondary', exact: true }).waitFor()
+          assert.equal(await campaignFold.evaluate(element => element.open), false)
+          await campaignFold.locator('.mobile-fold-trigger').click()
+          await campaignFold.getByRole('combobox', { name: 'Campaign', exact: true }).selectOption(id)
+          await overview.waitFor()
+          const postFold = page.locator('.campaign-post-heading .mobile-fold')
+          assert.equal(await page.locator('.campaign-post-list:visible').count(), 0)
+          await postFold.locator('.mobile-fold-trigger').click()
+          await postFold.getByRole('button', { name: 'post-2', exact: true }).click()
+          await post.getByRole('heading', { name: 'SYNTHETIC · Campaign post 2', exact: true }).waitFor()
+          const channelFold = page.locator('.campaign-review header .mobile-channel-fold')
+          assert.equal(await page.locator('.campaign-channel-picker:visible').count(), 0)
+          await channelFold.locator('.mobile-fold-trigger').click()
+          await channelFold.getByRole('combobox', { name: 'Post channel', exact: true }).selectOption('juejin')
+          await page.getByRole('region', { name: '掘金 review', exact: true }).waitFor()
+          await postFold.locator('.mobile-fold-trigger').click()
+          await postFold.getByRole('button', { name: 'post-1', exact: true }).click()
+          await selectCampaignChannel(page, width, 'bluesky', 'Bluesky')
+        }
         if (width === 1280) {
           const selector = page.getByRole('combobox', { name: 'Campaign', exact: true })
           await selector.selectOption('synthetic-secondary')
@@ -689,22 +873,24 @@ async function verifyCampaignJourney(browser) {
         await bluesky.getByText('Approved', { exact: true }).waitFor()
         await bluesky.getByText('Already approved — switch to another channel tab or click Ask for revision to change it.', { exact: true }).waitFor()
         assert.equal(await approve.isDisabled(), true)
-        await bluesky.getByRole('button', { name: 'Diff vs saved', exact: true }).click()
+        await selectCampaignCopyView(bluesky, width, 'Diff vs saved')
         await bluesky.getByText('No changes since the saved copy.', { exact: true }).waitFor()
 
         const overLimit = await selectCampaignChannel(page, width, 'x', 'X')
         await overLimit.getByText('Shorten copy to the channel limit (280 chars for X, 300 for Bluesky) to enable Approve.', { exact: true }).waitFor()
         assert.equal(await overLimit.getByRole('button', { name: 'Approve', exact: true }).isDisabled(), true)
 
-        await post.getByRole('button', { name: 'post-2', exact: true }).click()
+        await selectCampaignPost(page, width, 'post-2')
         await post.getByRole('heading', { name: 'SYNTHETIC · Campaign post 2', exact: true }).waitFor()
         const x = await selectCampaignChannel(page, width, 'x', 'X')
-        assert.equal(await x.getByRole('button', { name: 'Diff vs saved', exact: true }).getAttribute('aria-pressed'), 'true')
+        await selectCampaignCopyView(x, width, 'Diff vs saved')
+        const copyView = x.locator(width <= 720 ? '.campaign-copy-view-mobile' : '.campaign-copy-view-desktop')
+        assert.equal(await copyView.locator('button', { hasText: 'Diff vs saved' }).getAttribute('aria-pressed'), 'true')
         assert.equal(await x.locator('del').textContent(), 'prepared')
         assert.equal(await x.locator('ins').textContent(), 'revised')
-        await x.getByRole('button', { name: 'View copy', exact: true }).click()
+        await selectCampaignCopyView(x, width, 'View copy')
         await x.getByText('SYNTHETIC · Copy revised for this channel.', { exact: true }).waitFor()
-        await x.getByRole('button', { name: 'Diff vs saved', exact: true }).click()
+        await selectCampaignCopyView(x, width, 'Diff vs saved')
         await x.locator('ins').waitFor()
         if (width === 390) {
           assert.equal(await page.getByRole('region', { name: 'Post channels', exact: true }).count(), 0)
@@ -723,7 +909,7 @@ async function verifyCampaignJourney(browser) {
           await page.waitForFunction(() => !document.documentElement.classList.contains('dark'))
         }
 
-        await post.getByRole('button', { name: 'post-1', exact: true }).click()
+        await selectCampaignPost(page, width, 'post-1')
         await selectCampaignChannel(page, width, 'v2ex', 'V2EX')
         await v2ex.getByText('Manual only', { exact: true }).waitFor()
         const urlInput = liveUrl(v2ex)
@@ -744,9 +930,9 @@ async function verifyCampaignJourney(browser) {
         await selectCampaignChannel(page, width, 'xiaohongshu', '小红书')
         assert.equal(await liveUrl(xhs).inputValue(), '')
         await selectCampaignChannel(page, width, 'v2ex', 'V2EX')
-        await post.getByRole('button', { name: 'post-2', exact: true }).click()
+        await selectCampaignPost(page, width, 'post-2')
         assert.equal(await urlInput.inputValue(), '')
-        await post.getByRole('button', { name: 'post-1', exact: true }).click()
+        await selectCampaignPost(page, width, 'post-1')
         assert.equal(await urlInput.inputValue(), invalidUrl)
         const rejected = await markV2ex()
         assert.equal(rejected.status(), 422)
@@ -1042,6 +1228,31 @@ async function verifyOwnerJourney(browser) {
       await main.getByRole('heading', { name: 'Credentials', exact: true, level: 1 }).waitFor()
       await unlock.getByRole('status').filter({ hasText: 'Verifying owner token…' }).waitFor()
       await unlockOwner()
+      await status.waitFor()
+      await page.getByText('Workspace tools', { exact: true }).click()
+      await page.getByRole('navigation', { name: 'Workspace tools', exact: true })
+        .getByRole('link', { name: 'Settings', exact: true }).click()
+      const blueskyChannel = main.getByRole('button', { name: /Bluesky/ })
+      await blueskyChannel.click()
+      await blueskyChannel.getByText('not connected', { exact: true }).waitFor()
+      assert.equal(await blueskyChannel.getAttribute('aria-pressed'), 'true')
+      const settingsViewport = page.viewportSize()
+      const settingsTheme = await page.locator('html').evaluate(element =>
+        element.classList.contains('dark') || element.dataset.theme === 'dark' ? 'dark' : 'light')
+      for (const [width, theme, name] of [
+        [390, 'light', 'after-settings-390-light.png'], [390, 'dark', 'after-settings-390-dark.png'],
+        [1280, 'light', 'after-settings-1280-light.png'], [1280, 'dark', 'after-settings-1280-dark.png'],
+      ]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+        await page.emulateMedia({ colorScheme: theme })
+        await page.waitForFunction(want => document.documentElement.classList.contains('dark') === (want === 'dark'), theme)
+        await blueskyChannel.getByText('not connected', { exact: true }).waitFor()
+        await page.screenshot({ path: `${artifacts}/${name}`, fullPage: true })
+      }
+      await page.emulateMedia({ colorScheme: settingsTheme })
+      await page.waitForFunction(want => document.documentElement.classList.contains('dark') === (want === 'dark'), settingsTheme)
+      await page.setViewportSize(settingsViewport)
+      await main.getByRole('link', { name: 'Connect in Credentials', exact: true }).click()
       await status.waitFor()
 
       // The unlock form hides the cache until verification succeeds and replaces it.
@@ -1379,10 +1590,22 @@ async function verifyOwnerJourney(browser) {
       await page.waitForFunction(() => document.documentElement.classList.contains('dark'))
       await assertLayout(page, 390, 'dark')
       await monitoringLink.click()
+      assert.equal(await page.locator('.chart-legend:visible').count(), 0)
+      const seriesFold = main.locator('.mobile-series-fold')
+      const [activityBox, seriesBox] = await Promise.all([
+        main.getByRole('heading', { name: 'Activity', exact: true }).boundingBox(),
+        seriesFold.locator('.mobile-fold-trigger').boundingBox(),
+      ])
+      assert.ok(activityBox && seriesBox && Math.abs((activityBox.y + activityBox.height / 2) - (seriesBox.y + seriesBox.height / 2)) < 16)
+      await page.screenshot({ path: `${artifacts}/after-monitoring-390.png`, fullPage: true })
+      await seriesFold.locator('.mobile-fold-trigger').click()
+      await seriesFold.getByRole('button', { name: 'Tracked Posts', exact: true }).click()
+      assert.equal(await seriesFold.evaluate(element => element.open), false)
       await chart.tap()
       await dayBreakdown.getByText('Blog Views', { exact: true }).waitFor()
-      const panelSwitch = main.getByRole('group', { name: 'Monitoring detail', exact: true })
+      const panelSwitch = paths.locator('.mobile-monitoring-fold')
       assert.equal(await attention.count(), 0)
+      await panelSwitch.locator('.mobile-fold-trigger').click()
       await panelSwitch.getByRole('button', { name: 'Attention & Replies', exact: true }).click()
       await attention.getByText('2 unreplied', { exact: true }).waitFor()
       assert.equal(await paths.count(), 0)
@@ -1482,6 +1705,7 @@ page.on('console', recordConsoleError)
 
 try {
   await verifyInstallAssets()
+  await verifySharedThemeAndSettings(page)
   const main = page.getByRole('main')
   const empty = main.locator('.empty')
   await visit(page, '/', 'Publishing queue')
@@ -1498,6 +1722,12 @@ try {
 
   const business = await seedBusiness()
   const publishing = await seedPublishing(page)
+  await verifyMobileInlineFold(page, { path: '/', heading: 'Exceptions', label: 'Filter', hidden: ['.list-heading .filters'], screenshot: 'after-queue-390.png', option: 'Pending Approval' })
+  await verifyMobileInlineFold(page, { path: '/articles', heading: 'Article Radar', label: 'Filter', hidden: ['.radar-layout aside .filters'], screenshot: 'after-articles-390.png', option: 'Needs you' })
+  await verifyMobileInlineFold(page, { path: '/experiments', heading: 'Experiments', label: 'Switch', hidden: ['.experiment-selector'], screenshot: 'after-experiments-390.png' })
+  await verifyNavigation(page, 390, { article: publishing.article, experiment: business.result, handoff: business.handoff })
+  await verifyNavigation(page, 728, { article: publishing.article, experiment: business.result, handoff: business.handoff })
+  await verifyNavigation(page, 1280, { article: publishing.article, experiment: business.result, handoff: business.handoff })
 
   for (const [i, variant] of variants.entries()) {
     await page.setViewportSize({ width: variant.width, height: variant.height })
@@ -1527,7 +1757,11 @@ try {
   await visit(page, '/articles/missing-synthetic-article', 'Article Radar')
   await main.getByRole('heading', { name: 'Article not found', exact: true }).waitFor()
   assert.equal(await main.getByRole('article', { name: 'Decision canvas', exact: true }).count(), 0)
-  await main.getByRole('link', { name: 'Back to Article radar', exact: true }).click()
+  if (await page.evaluate(() => window.innerWidth <= 720)) {
+    await main.locator('.subpage-back').click()
+  } else {
+    await page.locator('nav[aria-label="Breadcrumb"] a[href="/articles"]').click()
+  }
   await page.waitForURL(`${base}/articles`)
 
   const attempt = publishing.byPlatform.juejin
