@@ -11,7 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$work"/{dist/assets,live/assets,scratch}
-printf '<script src="/assets/index-next.js"></script><link href="/assets/index-next.css">\n' > "$work/dist/index.html"
+printf "%s\n" "<script src='/assets/index-next.js?v=1&amp;edition=current'></script><link href=\"/assets/index-next.css?v=1\">" > "$work/dist/index.html"
 printf 'next javascript\n' > "$work/dist/assets/index-next.js"
 printf 'next css\n' > "$work/dist/assets/index-next.css"
 cp -a "$work/dist/." "$work/live"
@@ -25,7 +25,16 @@ from pathlib import Path
 from sys import argv
 
 work = Path(argv[1])
-with ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=work / 'live')) as server:
+class Handler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith('/assets/index-next.js') and self.path != '/assets/index-next.js?v=1&edition=current':
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'wrong edition')
+            return
+        super().do_GET()
+
+with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=work / 'live')) as server:
     (work / 'port').write_text(str(server.server_port))
     server.serve_forever()
 PY

@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, existsSync, realpathSync } from 'node:fs';
+import { open, readFile, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const sha = /^[a-f0-9]{40}$/;
 const digest = /^[a-f0-9]{64}$/;
 const timeout = 20_000;
+const scope = 'listed-outputs';
 const postPaths = {
   wechat: ['mp.weixin.qq.com', /^\/(?:s|s\/[^/]+)$/],
   x: ['x.com', /^\/(?:[A-Za-z0-9_]+\/status|i\/article)\/\d+$/],
@@ -13,20 +16,26 @@ const postPaths = {
 };
 
 export function textDigest(text) {
-  return createHash('sha256').update(text.normalize('NFC').replace(/\s+/gu, ' ').trim()).digest('hex');
+  return sha256(text.normalize('NFC').replace(/\s+/gu, ' ').trim());
 }
+
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function httpsUrl(value) {
+function httpsUrl(value, allowLoopback) {
   const url = new URL(value);
   requireValue(url.protocol === 'https:' && !url.username && !url.password, 'Expected a credential-free HTTPS URL');
+  const host = url.hostname.replace(/\.$/, '');
+  if (allowLoopback && host === '127.0.0.1') return url;
+  requireValue(!isIP(host.replace(/^\[|\]$/g, '')) && host.includes('.') &&
+    !/\.(?:localhost|local|test|invalid|internal)$/.test(host), 'Expected a public audience hostname');
   return url;
 }
 
-function validate(plan) {
+function validate(plan, allowLoopback) {
   requireValue(typeof plan.edition === 'string' && plan.edition.trim() && sha.test(plan.revision), 'Expected edition and full source revision');
   requireValue(Array.isArray(plan.outputs) && plan.outputs.length, 'Expected at least one required audience output');
   const ids = new Set();
@@ -34,7 +43,7 @@ function validate(plan) {
     requireValue(/^[a-z][a-z0-9_-]*$/.test(output.id) && !ids.has(output.id), 'Expected unique output IDs');
     ids.add(output.id);
     requireValue(['release', 'public-copy', 'share-image', ...Object.keys(postPaths)].includes(output.kind), 'Unknown audience output kind');
-    const url = output.url ? httpsUrl(output.url) : null;
+    const url = output.url ? httpsUrl(output.url, allowLoopback) : null;
     if (Object.hasOwn(postPaths, output.kind) && url) {
       const [host, path] = postPaths[output.kind];
       requireValue(url.host === host && path.test(url.pathname), 'Expected the platform post permalink');
@@ -61,10 +70,11 @@ function validate(plan) {
     }
     for (const image of output.images) {
       requireValue(Number.isSafeInteger(image.width) && image.width > 0 && Number.isSafeInteger(image.height) && image.height > 0, 'Expected positive image dimensions');
-      if (image.url !== undefined) httpsUrl(image.url);
+      if (image.url !== undefined) httpsUrl(image.url, allowLoopback);
       if (image.alt !== undefined) requireValue(typeof image.alt === 'string', 'Expected text alt');
       if (output.kind !== 'share-image') {
         requireValue(image.url || image.alt, 'Expected an image source or alt text that identifies the image');
+        requireValue(image.pixelsSha256 === undefined, 'Decoded pixel digests are supported for standalone images');
       }
     }
   }
@@ -75,9 +85,11 @@ export function compareImages(expected, observed) {
   for (const [index, image] of observed.entries()) {
     const target = expected[index];
     if (!image.loaded) return 'image-load-failed';
+    const source = target.url && new URL(target.url).href;
     if (image.width !== target.width || image.height !== target.height ||
         (target.pixelsSha256 && image.pixelsSha256 !== target.pixelsSha256) ||
-        (target.url && image.url !== target.url) || (target.alt !== undefined && image.alt !== target.alt)) {
+        (source && source !== image.url && source !== image.responseUrl) ||
+        (target.alt !== undefined && image.alt !== target.alt)) {
       return 'image-mismatch';
     }
   }
@@ -108,31 +120,56 @@ async function releaseStatus(url, commit) {
 }
 
 async function readImages(locator, standalone = false) {
-  return locator.evaluateAll(async (images, standalone) => Promise.all(images.map(async element => {
-    if (!(element instanceof HTMLImageElement)) return { loaded: false };
-    // WeChat often uses data-src until its own lazy loader comes into view.
-    // Scroll / request normal lazy loading and decode the actual rendered source.
-    element.loading = 'eager';
-    element.scrollIntoView();
-    const loaded = await Promise.race([
-      element.decode().then(() => element.complete && element.naturalWidth > 0, () => false),
-      new Promise(resolve => setTimeout(() => resolve(false), 8_000)),
-    ]);
-    const width = element.naturalWidth;
-    const height = element.naturalHeight;
-    let pixelsSha256;
-    if (loaded && standalone && width * height <= 16_777_216) {
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const context = canvas.getContext('2d');
-      context.drawImage(element, 0, 0);
-      const pixels = context.getImageData(0, 0, width, height).data;
-      const hash = await crypto.subtle.digest('SHA-256', pixels);
-      pixelsSha256 = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  return locator.evaluateAll(async (images, standalone) => {
+    const results = [];
+    for (const element of images) {
+      if (!(element instanceof HTMLImageElement)) {
+        results.push({ loaded: false });
+        continue;
+      }
+      const initialSource = element.currentSrc;
+      const lazySource = element.dataset.src && new URL(element.dataset.src, element.baseURI).href;
+      const sourceReady = () => element.currentSrc && (!lazySource ||
+        element.currentSrc === lazySource || (element.currentSrc !== initialSource &&
+          (element.src === lazySource || !element.hasAttribute('data-src'))));
+      // Keep each image in view while the site's own lazy loader sets its source.
+      element.loading = 'eager';
+      element.scrollIntoView({ behavior: 'instant' });
+      const deadline = performance.now() + 8_000;
+      while (!sourceReady() && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const url = element.currentSrc;
+      let timer;
+      const loaded = Boolean(sourceReady() &&
+        await Promise.race([
+          element.decode().then(() => element.complete && element.currentSrc === url &&
+            element.naturalWidth > 0 && element.naturalHeight > 0 && element.checkVisibility(), () => false),
+          new Promise(resolve => { timer = setTimeout(() => resolve(false), Math.max(0, deadline - performance.now())); }),
+        ]).finally(() => clearTimeout(timer)));
+      const width = element.naturalWidth;
+      const height = element.naturalHeight;
+      let pixelsSha256;
+      if (loaded && standalone && width * height <= 16_777_216) {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        context.drawImage(element, 0, 0);
+        const pixels = context.getImageData(0, 0, width, height).data;
+        const hash = await crypto.subtle.digest('SHA-256', pixels);
+        pixelsSha256 = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+      }
+      results.push({ loaded, url, width, height, alt: element.alt, pixelsSha256 });
     }
-    return { loaded, url: element.currentSrc, width, height, alt: element.alt, pixelsSha256 };
-  })), standalone);
+    return results;
+  }, standalone);
+}
+
+function networkUrl(source) {
+  const url = new URL(source);
+  url.hash = '';
+  return url.href;
 }
 
 async function observe(browser, output) {
@@ -142,11 +179,15 @@ async function observe(browser, output) {
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(timeout);
-    const imageRequests = new Map();
+    const imageResponses = new Map();
     page.on('response', response => {
-      if (response.request().resourceType() === 'image') imageRequests.set(response.url(), response.status());
+      if (response.request().resourceType() !== 'image' || !response.ok() ||
+          !['http:', 'https:'].includes(new URL(response.url()).protocol)) return;
+      for (let request = response.request(); request; request = request.redirectedFrom()) {
+        imageResponses.set(networkUrl(request.url()), response.url());
+      }
     });
-    const source = httpsUrl(output.url).href;
+    const source = new URL(output.url).href;
     let response;
     try {
       response = await page.goto(source, { waitUntil: 'domcontentloaded', timeout });
@@ -155,7 +196,9 @@ async function observe(browser, output) {
     }
     const redirected = () => page.url() !== source || Boolean(response?.request().redirectedFrom());
     const login = () => /\/(?:login|signin|i\/flow\/login|wxverify|wapredirect)(?:[/?#]|$)/i.test(page.url());
+    const challenge = () => output.kind === 'wechat' && /\/wappoc_appmsgcaptcha(?:[/?#]|$)/i.test(page.url());
     const loginForm = page.locator('input[type="password"], form[action*="login"], [data-testid="LoginForm_Login_Button"]');
+    if (challenge()) return { ...result, status: 'challenge-required' };
     if (login()) return { ...result, status: 'login-required' };
     if (redirected()) return { ...result, status: 'redirected', observedUrl: page.url() };
     const httpStatus = response?.status();
@@ -166,16 +209,22 @@ async function observe(browser, output) {
 
     const contentSha256 = [];
     if (output.kind !== 'share-image') {
-      for (const expected of output.content) {
-        const content = page.locator(expected.selector);
+      for (const [selectorIndex, expected] of output.content.entries()) {
+        const content = page.locator(expected.selector).filter({ visible: true });
         try {
-          await content.waitFor({ state: 'visible' });
-          contentSha256.push(textDigest(await content.innerText()));
+          await content.first().waitFor({ state: 'visible' });
+          const matches = await content.allInnerTexts();
+          if (matches.length !== 1) {
+            return { ...result, status: 'content-unobservable', selectorIndex, visibleMatches: matches.length };
+          }
+          contentSha256.push(textDigest(matches[0]));
         } catch {
+          if (challenge()) return { ...result, status: 'challenge-required' };
           if (login() || await loginForm.first().isVisible()) return { ...result, status: 'login-required' };
-          return { ...result, status: redirected() ? 'redirected' : 'content-unobservable' };
+          return { ...result, status: redirected() ? 'redirected' : 'content-unobservable', selectorIndex,
+            reason: 'selector-did-not-resolve-to-visible-content' };
         }
-        if (contentSha256.at(-1) !== expected.sha256) return { ...result, status: 'stale-content', contentSha256 };
+        if (contentSha256.at(-1) !== expected.sha256) return { ...result, status: 'stale-content', selectorIndex, contentSha256 };
       }
     }
     const standalone = output.kind === 'share-image';
@@ -183,11 +232,14 @@ async function observe(browser, output) {
       return { ...result, status: 'image-load-failed' };
     }
     const images = await readImages(page.locator(standalone ? 'img' : output.imageSelector), standalone);
+    if (challenge()) return { ...result, status: 'challenge-required' };
     if (login() || await loginForm.first().isVisible()) return { ...result, status: 'login-required' };
     if (redirected()) return { ...result, status: 'redirected', observedUrl: page.url() };
     for (const image of images) {
-      const imageStatus = imageRequests.get(image.url);
-      if (!standalone && imageStatus !== 200) image.loaded = false;
+      if (standalone || !image.loaded) continue;
+      const responseUrl = imageResponses.get(networkUrl(image.url));
+      image.loaded = Boolean(responseUrl);
+      image.responseUrl = responseUrl;
     }
     let status = compareImages(output.images, images);
     if (status === 'verified' && output.kind === 'release') status = await releaseStatus(new URL(source), output.commit);
@@ -199,8 +251,7 @@ async function observe(browser, output) {
   }
 }
 
-export async function verify(plan, browser) {
-  validate(plan);
+async function verify(plan, browser) {
   const outputs = [];
   for (const output of plan.outputs) {
     outputs.push({ id: output.id, kind: output.kind, expectedCommit: output.commit, ...await observe(browser, output) });
@@ -213,7 +264,36 @@ async function openBrowser() {
   return chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 }
 
-async function main([planPath, receiptPath, ...extra]) {
+async function checkReceipt(planPath, receiptPath, expectedHash, allowLoopback = false) {
+  // Duhem forwards stdout verbatim, including its trailing newline.
+  expectedHash = expectedHash.trim();
+  requireValue(digest.test(expectedHash), 'Expected the current invocation receipt digest');
+  const planBytes = await readFile(planPath);
+  const plan = JSON.parse(planBytes);
+  validate(plan, allowLoopback);
+  const file = await open(receiptPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    requireValue(info.isFile() && (info.mode & 0o777) === 0o600, 'Expected a private receipt file');
+    const bytes = await file.readFile();
+    requireValue(sha256(bytes) === expectedHash, 'Receipt differs from the current invocation');
+    const receipt = JSON.parse(bytes);
+    requireValue(receipt.planSha256 === sha256(planBytes) && receipt.scope === scope && receipt.verdict === 'verified' &&
+      receipt.outputs.length === plan.outputs.length && receipt.outputs.every((output, index) =>
+        output.id === plan.outputs[index].id && output.status === 'verified'), 'Receipt does not verify the listed plan outputs');
+  } finally {
+    await file.close();
+  }
+}
+
+async function main(args) {
+  const allowLoopback = args[0] === '--allow-loopback';
+  const [planPath, receiptPath, ...extra] = allowLoopback ? args.slice(1) : args;
+  if (planPath === '--check-receipt' && receiptPath && extra.length === 2) {
+    await checkReceipt(receiptPath, ...extra, allowLoopback);
+    process.stdout.write('verified-listed-outputs');
+    return;
+  }
   if (planPath === '--image-expectation' && receiptPath && !extra.length) {
     const browser = await openBrowser();
     try {
@@ -231,24 +311,31 @@ async function main([planPath, receiptPath, ...extra]) {
   requireValue(planPath && receiptPath && !extra.length, 'Expected private plan and new private receipt paths');
   const bytes = await readFile(planPath);
   const plan = JSON.parse(bytes);
-  validate(plan);
+  validate(plan, allowLoopback);
   const browser = await openBrowser();
   try {
     const outputs = await verify(plan, browser);
     const verified = outputs.every(output => output.status === 'verified');
-    await writeFile(receiptPath, JSON.stringify({
-      edition: plan.edition, revision: plan.revision, observedAt: new Date().toISOString(),
-      planSha256: createHash('sha256').update(bytes).digest('hex'),
-      verifierSha256: createHash('sha256').update(await readFile(new URL(import.meta.url))).digest('hex'),
+    const receipt = JSON.stringify({
+      edition: plan.edition, revision: plan.revision, observedAt: new Date().toISOString(), invocationId: randomUUID(),
+      scope, planSha256: sha256(bytes),
+      verifierSha256: sha256(await readFile(new URL(import.meta.url))),
       verdict: verified ? 'verified' : 'incomplete', outputs,
-    }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    }, null, 2) + '\n';
+    await writeFile(receiptPath, receipt, { flag: 'wx', mode: 0o600 });
+    if (verified) {
+      const receiptHash = sha256(receipt);
+      await checkReceipt(planPath, receiptPath, receiptHash, allowLoopback);
+      console.log(receiptHash);
+    }
     process.exitCode = verified ? 0 : 1;
   } finally {
     await browser.close();
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const entrypoint = process.argv[1];
+if (entrypoint && existsSync(entrypoint) && realpathSync(entrypoint) === realpathSync(fileURLToPath(import.meta.url))) {
   main(process.argv.slice(2)).catch(() => {
     console.error('Audience verification could not run or write its private receipt. Check the plan, Chromium installation and receipt path.');
     process.exitCode = 2;

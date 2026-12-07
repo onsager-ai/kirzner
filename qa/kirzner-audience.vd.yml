@@ -5,7 +5,7 @@ inputs:
   receipt: { type: string }
 criteria:
   - id: audience-delivery
-    description: Every required audience destination serves the intended release or content edition and its delivered images.
+    description: Every destination listed in the approved plan serves the intended edition and satisfies the delivered image expectations.
     checks:
       - id: audience-outputs
         steps:
@@ -15,5 +15,12 @@ criteria:
               cwd: $inputs.checkout
               command: [node, scripts/release-gate/verify-audience.mjs, $inputs.plan, $inputs.receipt]
               timeout: 900s
+          - id: receipt
+            uses: cli/invoke
+            with:
+              cwd: $inputs.checkout
+              command: [node, scripts/release-gate/verify-audience.mjs, --check-receipt, $inputs.plan, $inputs.receipt, $steps.live.outputs.stdout]
         assertions:
           - $steps.live.outputs.exit_code == 0
+          - $steps.receipt.outputs.exit_code == 0
+          - $steps.receipt.outputs.stdout == "verified-listed-outputs"

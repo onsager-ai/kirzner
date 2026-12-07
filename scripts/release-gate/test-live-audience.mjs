@@ -1,17 +1,21 @@
-// Synthetic controls. The verifier navigates real fixture responses in Chromium.
+// Synthetic controls. The operator CLI navigates real fixture responses in Chromium.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
+import { mkdtemp, readFile, rm, stat, symlink, writeFile, chmod } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { chromium } from '../../frontend/node_modules/playwright-core/index.mjs';
-import { textDigest, verify } from './verify-audience.mjs';
+import { textDigest } from './verify-audience.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'kirzner-audience-'));
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const entrypoint = 'scripts/release-gate/verify-audience.mjs';
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 let server;
-let browser;
 try {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1',
     '-keyout', join(dir, 'key'), '-out', join(dir, 'cert')], { stdio: 'ignore' });
@@ -19,45 +23,138 @@ try {
   const blue = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEElEQVR4nGNgYPj/H4LRGQCVhQv15UfOvQAAAABJRU5ErkJggg==', 'base64');
   const key = await readFile(join(dir, 'key'));
   const cert = await readFile(join(dir, 'cert'));
+  const publicKey = new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' });
+  const certPin = createHash('sha256').update(publicKey).digest('base64');
+  const wrapper = join(dir, 'chromium');
+  await writeFile(wrapper, '#!/bin/sh\nexec "$KIRZNER_TEST_CHROMIUM" --ignore-certificate-errors-spki-list=' +
+    certPin + ' "$@"\n', { mode: 0o700 });
+
   server = createServer({ key, cert }, (request, response) => {
     const { url } = request;
-    if (url === '/redirect' || url === '/requires-login') {
-      response.writeHead(302, { location: url === '/redirect' ? '/correct' : '/login' }).end();
+    const redirects = { '/redirect': '/correct', '/requires-login': '/login', '/image-redirect': '/red.png' };
+    if (Object.hasOwn(redirects, url)) {
+      response.writeHead(302, { location: redirects[url] }).end();
     } else if (url === '/private' || url === '/missing.png') {
       response.writeHead(403).end();
     } else if (url.endsWith('.png')) {
       response.writeHead(200, { 'content-type': 'image/png' }).end(url === '/red.png' ? red : blue);
     } else {
       const text = url === '/stale' ? 'Previous edition' : 'Current edition';
-      const asset = url === '/broken' ? 'missing' : url === '/wrong' ? 'blue' : 'red';
-      response.writeHead(200, { 'content-type': 'text/html' }).end(`<main><h1>${text}</h1><img src="/${asset}.png" alt="Cover"></main>`);
+      const assets = {
+        '/broken': '/missing.png', '/wrong': '/blue.png', '/redirected-image': '/image-redirect#cover',
+        '/same-url-stale': '/edition.png',
+      };
+      const image = '<img src="' + (assets[url] ?? '/red.png') + '" alt="Cover">';
+      const lazy = '<img src="/blue.png" data-src="/red.png#first" alt="Cover">' +
+        '<div style="height:1500px"></div><img src="/blue.png" data-src="/image-redirect#second" alt="Cover">' +
+        '<script>const observer = new IntersectionObserver(entries => {' +
+        'for (const {target, isIntersecting} of entries) if (isIntersecting) ' +
+        'setTimeout(() => { if (target.getBoundingClientRect().top < innerHeight && ' +
+        'target.getBoundingClientRect().bottom > 0) target.src = target.dataset.src; }, 150);' +
+        '}); document.querySelectorAll("img").forEach(img => observer.observe(img));</script>';
+      const heading = '<h1>' + text + '</h1>' + (url === '/ambiguous' ? '<h1>Other text</h1>' : '');
+      response.writeHead(200, { 'content-type': 'text/html' }).end(
+        '<title>' + text + '</title><main>' + heading + (url === '/lazy' ? lazy : image) + '</main>');
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
-  const testBrowser = { newContext: options => browser.newContext({ ...options, ignoreHTTPSErrors: true }) };
-  const origin = `https://127.0.0.1:${server.address().port}`;
-  const copy = id => ({ id, kind: 'public-copy', url: `${origin}/${id}`,
+  const origin = 'https://127.0.0.1:' + server.address().port;
+  const node = promisify(execFile);
+  const run = async (args, expectedExit = 0, cwd = root, script = entrypoint) => {
+    const env = { ...process.env, CHROMIUM_PATH: wrapper,
+      KIRZNER_TEST_CHROMIUM: process.env.CHROMIUM_PATH ?? chromium.executablePath() };
+    try {
+      const { stdout } = await node(process.execPath, [script, ...args], { cwd, env });
+      assert.equal(expectedExit, 0, 'Expected CLI to fail');
+      return stdout.trim();
+    } catch (error) {
+      assert.equal(error.code, expectedExit, error.stderr || error.message);
+      return error.stdout.trim();
+    }
+  };
+  const copy = id => ({ id, kind: 'public-copy', url: origin + '/' + id,
     content: [{ selector: 'main h1', sha256: textDigest('Current edition') }], imageSelector: 'main img',
-    images: [{ url: `${origin}/red.png`, width: 2, height: 3, alt: 'Cover' }] });
-  const standalone = (id, url) => ({ id, kind: 'share-image', url: `${origin}/${url}.png`, images: [{ width: 2, height: 3,
-    pixelsSha256: createHash('sha256').update(Buffer.from(Array(6).fill([255, 0, 0, 255]).flat())).digest('hex'),
-  }] });
+    images: [{ url: origin + '/red.png', width: 2, height: 3, alt: 'Cover' }] });
+  const redDigest = hash(Buffer.from(Array(6).fill([255, 0, 0, 255]).flat()));
+  const standalone = (id, url) => ({ id, kind: 'share-image', url: origin + '/' + url + '.png',
+    images: [{ width: 2, height: 3, pixelsSha256: redDigest }] });
   const plan = { edition: 'test edition', revision: 'a'.repeat(40), outputs: [
-    ...['correct', 'stale', 'broken', 'wrong', 'redirect', 'requires-login', 'private'].map(copy),
+    ...['correct', 'stale', 'broken', 'wrong', 'redirect', 'requires-login', 'private', 'ambiguous', 'redirected-image'].map(copy),
     { ...copy('pending'), url: undefined, kind: 'wechat' },
+    { ...copy('lazy'), images: [
+      { ...copy('lazy').images[0], url: origin + '/red.png#first' },
+      { ...copy('lazy').images[0], url: origin + '/image-redirect#second' },
+    ] },
     standalone('export', 'red'), standalone('stale-export', 'blue'),
+    // The blue fixture at the expected URL still satisfies inline identity and dimensions.
+    { ...copy('same-url-stale'), images: [{ ...copy('same-url-stale').images[0], url: origin + '/edition.png' }] },
+    { ...copy('hidden-title'), content: [{ selector: 'head title', sha256: textDigest('Current edition') }] },
   ] };
-  const observed = await verify(plan, testBrowser);
-  assert.deepEqual(observed.map(({ status }) => status), [
+  const planPath = join(dir, 'plan');
+  const receipt = join(dir, 'receipt');
+  const writePlan = outputs => writeFile(planPath, JSON.stringify({ ...plan, outputs }));
+  await writePlan(plan.outputs);
+  await run([planPath, receipt], 2);
+  await assert.rejects(stat(receipt), { code: 'ENOENT' });
+  assert.equal(await run(['--allow-loopback', planPath, receipt], 1), '');
+  const incomplete = JSON.parse(await readFile(receipt, 'utf8'));
+  assert.deepEqual(incomplete.outputs.map(({ status }) => status), [
     'verified', 'stale-content', 'image-load-failed', 'image-mismatch', 'redirected', 'login-required',
-    'inaccessible', 'pending', 'verified', 'image-mismatch',
+    'inaccessible', 'content-unobservable', 'verified', 'pending', 'verified', 'verified', 'image-mismatch', 'verified',
+    'content-unobservable',
   ]);
-  await assert.rejects(verify({ ...plan, outputs: [{ ...copy('copy'), kind: 'wechat' }] }, testBrowser), /platform post permalink/);
-  await assert.rejects(verify({ ...plan, outputs: [{ ...copy('copy'), url: 'file:///tmp/approved.html' }] }, testBrowser), /HTTPS/);
-  console.log('Audience browser synthetic controls passed');
+  assert.equal(incomplete.outputs[7].selectorIndex, 0);
+  assert.equal(incomplete.outputs[7].visibleMatches, 2);
+  assert.equal(incomplete.outputs[10].images[1].responseUrl, origin + '/red.png');
+  assert.equal(incomplete.outputs.at(-1).selectorIndex, 0);
+  assert.equal(incomplete.outputs.at(-1).reason, 'selector-did-not-resolve-to-visible-content');
+
+  const approved = join(dir, 'approved image.png');
+  await writeFile(approved, red);
+  assert.deepEqual(JSON.parse(await run(['--image-expectation', approved])), { width: 2, height: 3, pixelsSha256: redDigest });
+  const icon = await run(['--image-expectation', 'frontend/public/icon-192.png']);
+  assert.deepEqual([JSON.parse(icon).width, JSON.parse(icon).height], [192, 192]);
+
+  const link = join(dir, 'checkout');
+  await symlink(root, link);
+  const verifiedReceipt = join(dir, 'verified');
+  await writePlan([copy('correct'), standalone('export', 'red')]);
+  const token = await run(['--allow-loopback', planPath, verifiedReceipt], 0, link, join(link, entrypoint));
+  const verifiedBytes = await readFile(verifiedReceipt);
+  const verified = JSON.parse(verifiedBytes);
+  assert.equal(verified.scope, 'listed-outputs');
+  assert.equal(verified.verdict, 'verified');
+  assert.equal(token, hash(verifiedBytes));
+  assert.equal((await stat(verifiedReceipt)).mode & 0o777, 0o600);
+  const check = (path, hash, exit = 0) => run(['--allow-loopback', '--check-receipt', planPath, path, hash], exit);
+  assert.equal(await check(verifiedReceipt, token), 'verified-listed-outputs');
+  await check(join(dir, 'missing'), token, 2);
+  await check(verifiedReceipt, '0'.repeat(64), 2);
+  await chmod(verifiedReceipt, 0o644);
+  await check(verifiedReceipt, token, 2);
+  await chmod(verifiedReceipt, 0o600);
+  const symlinkReceipt = join(dir, 'symlink-receipt');
+  await symlink(verifiedReceipt, symlinkReceipt);
+  await check(symlinkReceipt, token, 2);
+  await run(['--allow-loopback', planPath, symlinkReceipt], 2);
+  assert.equal(await run(['--allow-loopback', planPath, verifiedReceipt], 2), '');
+  assert.deepEqual(await readFile(verifiedReceipt), verifiedBytes);
+
+  await writePlan([copy('correct')]);
+  await check(verifiedReceipt, token, 2);
+  const rerunReceipt = join(dir, 'rerun');
+  const secondToken = await run(['--allow-loopback', planPath, rerunReceipt]);
+  const thirdReceipt = join(dir, 'third');
+  const thirdToken = await run(['--allow-loopback', planPath, thirdReceipt]);
+  assert.notEqual(secondToken, thirdToken);
+  await check(rerunReceipt, thirdToken, 2);
+  await writePlan([]);
+  await run(['--allow-loopback', planPath, join(dir, 'empty')], 2);
+  await check(rerunReceipt, secondToken, 2);
+  await assert.rejects(stat(join(dir, 'empty')), { code: 'ENOENT' });
+
+  console.log('Audience browser and CLI synthetic controls passed');
 } finally {
-  await browser?.close();
   server?.close();
   await rm(dir, { recursive: true, force: true });
 }

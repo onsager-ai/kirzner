@@ -17,12 +17,14 @@ fetch() {
 }
 
 inventory() {
-    /usr/bin/grep -Eo '(src|href)="/assets/[A-Za-z0-9_.-]+\.(js|css)"' "$1" |
+    local asset="/assets/[A-Za-z0-9_.-]+\.(js|css)(\?[^\"'<>[:space:]#]*)?"
+    /usr/bin/grep -Eo "[[:space:]](src|href)=(\"$asset\"|'$asset')" "$1" |
+        sed -E "s/^[[:space:]]*(src|href)=[\"']/\1 /; s/[\"']\$//; s/\&amp;/\&/g" |
         LC_ALL=C sort -u
 }
 
 expected=$(inventory "$dist/index.html")
-[[ $expected == *'src="/assets/index-'* ]] || { printf 'No expected entry bundle\n' >&2; exit 1; }
+[[ $expected == *'src /assets/index-'* ]] || { printf 'No expected entry bundle\n' >&2; exit 1; }
 for route in "${routes[@]}"; do
     fetch "$route" "$scratch/route.html"
     if [[ $(inventory "$scratch/route.html") != "$expected" ]]; then
@@ -32,10 +34,9 @@ for route in "${routes[@]}"; do
 done
 
 while IFS= read -r reference; do
-    path=${reference#*\"}
-    path=${path%\"}
+    path=${reference#* }
     fetch "$path" "$scratch/live-asset"
-    if ! cmp -s -- "$dist$path" "$scratch/live-asset"; then
+    if ! cmp -s -- "$dist${path%%\?*}" "$scratch/live-asset"; then
         printf '%s serves unexpected bytes\n' "$path" >&2
         exit 1
     fi
