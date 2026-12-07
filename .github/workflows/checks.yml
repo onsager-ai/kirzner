@@ -28,6 +28,8 @@ jobs:
         run: find . -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
       - name: Verify deploy repository guards
         run: bash scripts/release-gate/test-deploy-verify-guards.sh
+      - name: Verify live app gate with synthetic HTTP controls
+        run: bash scripts/release-gate/test-live-app.sh
       - run: node --check scripts/verify-credential-vectors.mjs && node --check scripts/verify-browser-prefill.mjs && node --check scripts/release-gate/validate-duhem-evidence.mjs
       - run: cargo fmt --all -- --check
       - run: node scripts/verify-credential-vectors.mjs
@@ -50,6 +52,8 @@ jobs:
         run: |
           frontend/node_modules/.bin/playwright-core install --with-deps chromium
           CHROMIUM_PATH="$(node -p 'require("./frontend/node_modules/playwright-core").chromium.executablePath()')" node scripts/verify-browser-prefill.mjs
+      - name: Verify audience gate with synthetic browser controls
+        run: node scripts/release-gate/test-live-audience.mjs
       - name: Package tested release bundle
         run: scripts/release-gate/package-bundle.sh
       - uses: actions/upload-artifact@v4
@@ -125,6 +129,7 @@ jobs:
           printf '%s  %s\n' 17917df93f0a7eccdba393de32e9114a44a854851f7ae0c0b735c4d41b21095a "$archive" | sha256sum --check
           tar -xzf "$archive" ./duhem
           ./duhem --version | grep -E '^duhem 0[.]9[.]7([+][^ ]+)? [(]schema v0[.]9[.]7[)]$'
+          ./duhem validate "$GITHUB_WORKSPACE/qa/kirzner-audience.vd.yml"
           ./duhem browser install --with-deps 2>&1 | tee "$GITHUB_WORKSPACE/duhem-evidence/browser-install.log"
           sidecar=$(sed -n 's/^Sidecar: //p' "$GITHUB_WORKSPACE/duhem-evidence/browser-install.log")
           test -f "$sidecar/node_modules/playwright/index.mjs"

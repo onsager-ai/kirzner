@@ -1,0 +1,19 @@
+verification: Kirzner audience delivery
+inputs:
+  checkout: { type: string }
+  plan: { type: string }
+  receipt: { type: string }
+criteria:
+  - id: audience-delivery
+    description: Every required audience destination serves the intended release or content edition and its delivered images.
+    checks:
+      - id: audience-outputs
+        steps:
+          - id: live
+            uses: cli/invoke
+            with:
+              cwd: $inputs.checkout
+              command: [node, scripts/release-gate/verify-audience.mjs, $inputs.plan, $inputs.receipt]
+              timeout: 900s
+        assertions:
+          - $steps.live.outputs.exit_code == 0

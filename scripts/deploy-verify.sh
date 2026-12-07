@@ -151,25 +151,11 @@ find_bundle() {
     printf '%s\n' "$bundle"
 }
 
-routes=(/ /campaigns /monitoring /credentials)
-verify_routes() {
-    local bundle=$1 route http_status
-    for route in "${routes[@]}"; do
-        http_status=$(curl -q --noproxy '*' -fsS --globoff --connect-timeout 5 --max-time 20 \
-            --output "$web_stage/route.html" --write-out '%{http_code}' -- "$origin$route") || {
-            printf 'HTTP request failed for %s\n' "$route" >&2
-            return 1
-        }
-        if [[ $http_status != 200 ]]; then
-            printf 'Expected HTTP 200 on %s, got %s\n' "$route" "$http_status" >&2
-            return 1
-        fi
-        if ! /usr/bin/grep -Fq -- "src=\"/assets/$bundle\"" "$web_stage/route.html"; then
-            printf '%s does not reference the expected bundle %s\n' "$route" "$bundle" >&2
-            return 1
-        fi
-    done
-}
+script_path=$(realpath -- "${BASH_SOURCE[0]}")
+live_verifier="${script_path%/*}/release-gate/verify-live-app.sh"
+if [[ -n $origin && ! -r $live_verifier ]]; then
+    die 'The live HTTP verifier is missing. Run deploy-verify.sh from the release checkout.'
+fi
 
 swap_release() {
     local displaced=$1
@@ -182,14 +168,13 @@ swap_release() {
 }
 
 restore_release() {
-    local saved=$1 restored_bundle
+    local saved=$1
     cp -p -- "$saved/kirzner" "$bin_stage/kirzner.new" || return
     rm -rf -- "$web_stage/new" || return
     cp -a -- "$saved/dist" "$web_stage/new" || return
     swap_release failed || return
     if [[ -n $origin ]]; then
-        restored_bundle=$(find_bundle "$saved/dist") || return
-        verify_routes "$restored_bundle"
+        bash "$live_verifier" "$origin" "$saved/dist" "$web_stage"
     fi
 }
 
@@ -322,7 +307,6 @@ mkdir -m 700 -- "$backup_dir"
 cp -p -- "$bin_path" "$backup_dir/kirzner"
 cp -a -- "$web_dir" "$backup_dir/dist"
 prior_sum=$(sha256sum < "$backup_dir/kirzner")
-script_path=$(realpath -- "${BASH_SOURCE[0]}")
 printf -v rollback_command '%q ' /bin/bash "$script_path" --rollback "$backup_dir" \
     --origin "$origin" --bin-path "$bin_path" --web-dir "$web_dir" --service "$service"
 if (( disposable )); then rollback_command+=" --backup-root $(printf %q "$backup_root") --data-dir $(printf %q "$data_dir") --restart-cmd $(printf %q "$restart_cmd")"; [[ -z $allow_branch ]] || rollback_command+=" --allow-branch $(printf %q "$allow_branch")"; fi
@@ -342,7 +326,7 @@ printf 'Rollback backup saved at %s\n' "$backup_dir"
 needs_rollback=1
 swap_release previous || die "Could not install the release or restart $service"
 
-verify_routes "$bundle" || die 'Deploy HTTP verification failed'
+bash "$live_verifier" "$origin" "$new_dist" "$web_stage" > "$web_stage/live-observations" || die 'Deploy HTTP verification failed'
 
 help_output=$("$bin_path" campaign-track --help) || die 'campaign-track --help failed'
 /usr/bin/grep -Fq -- mark-posted <<< "$help_output" || die 'campaign-track help is missing mark-posted'
@@ -372,6 +356,12 @@ with sqlite3.connect(uri, uri=True) as db:
 PY
 fi
 
+{
+    printf 'Observed at %s\n' "$(date -u +%FT%TZ)"
+    printf 'Origin %s\nRun %s attempt %s\nCommit %s\nBundle SHA-256 %s\n' \
+        "$origin" "$run_id" "$run_attempt" "$commit_sha" "$bundle_hash"
+    cat "$web_stage/live-observations"
+} > "$backup_dir/live-verification.txt"
 needs_rollback=0
-printf 'Deployed run %s at %s\nBinary SHA-256: %s\nServed bundle: %s\nVerified HTTP 200: %s\nBackup: %s\nRollback: %s\n' \
-    "$run_id" "$commit_sha" "${binary_sum%% *}" "$bundle" "${routes[*]}" "$backup_dir" "$rollback_command"
+printf 'Deployed run %s at %s\nBinary SHA-256: %s\nServed bundle: %s\nLive verification: %s\nBackup: %s\nRollback: %s\n' \
+    "$run_id" "$commit_sha" "${binary_sum%% *}" "$bundle" "$backup_dir/live-verification.txt" "$backup_dir" "$rollback_command"

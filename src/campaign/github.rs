@@ -197,7 +197,7 @@ impl GitHubReleases {
         struct Commit {
             sha: String,
         }
-        let tag = format!("tags/{}", intent.tag);
+        let tag = format!("refs/tags/{}", intent.tag);
         let response = self
             .request(Self::repo_url(intent, &["commits", &tag]), false, None)
             .send()
