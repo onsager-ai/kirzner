@@ -18,10 +18,10 @@ the receipt for those listed outputs. Every receipt declares
 `scope: "listed-outputs"`. A zero exit verifies that list, and the CLI prints
 the digest of the newly created private receipt.
 
-On a CI-only development host, open the pinned verifier checkout on
-`build-sg`. Start a separate checkout there if needed, using the full approved
-verifier commit and absolute paths to the private files on that host. Install
-the checkout's locked Playwright and its matching Chromium with Node 24.
+On an operator-controlled development host, prepare a separate checkout at the
+full approved verifier commit. Use absolute paths to the private files on that
+host, and install the checkout's locked Playwright and matching Chromium with
+Node 24.
 
 ```sh
 umask 077
