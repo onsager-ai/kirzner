@@ -33,6 +33,24 @@ try {
       '<div id="scheme">Link <a href="https://example.com/abc">http://example.com/a...</a></div>' +
       '<div id="wrong">Link <a href="https://example.com/other">https://example.com/a...</a></div>' +
       '<div id="valid">Link <a href="https://example.com/abc">example.com/a...</a></div>' +
+      '<div id="scheme-stripped">Link <a href="https://Example.com/Case?x=1#part">EXAMPLE.com/Case?x=1#part</a></div>' +
+      '<div id="scheme-stripped-origin">Link <a href="https://agent-landscape.vercel.app/">agent-landscape.vercel.app</a></div>' +
+      '<div id="scheme-stripped-pathless-suffix"><a href="https://example.com/?x=1">example.com?x=1</a></div>' +
+      '<div id="scheme-stripped-wrong-host"><a href="https://example.com/Case">other.com/Case</a></div>' +
+      '<div id="scheme-stripped-wrong-path"><a href="https://example.com/Case">example.com/case</a></div>' +
+      '<div id="scheme-stripped-wrong-suffix"><a href="https://example.com/Case?x=1#part">example.com/Case?x=2#part</a></div>' +
+      '<div id="scheme-stripped-port-scheme"><a href="http://example.com/a">example.com:443/a</a></div>' +
+      '<div id="scheme-stripped-empty-userinfo-ellipsis"><a href="https://@example.com/abc">example.com/a...</a></div>' +
+      '<div id="scheme-stripped-empty-fragment"><a href="https://example.com/a">example.com/a#</a></div>' +
+      '<div id="scheme-stripped-user-label"><a href="https://example.com/a">user@example.com/a</a></div>' +
+      '<div id="scheme-stripped-empty-user-label"><a href="https://example.com">@example.com</a></div>' +
+      '<div id="scheme-stripped-user-href"><a href="https://user@example.com/a">example.com/a</a></div>' +
+      '<div id="scheme-stripped-empty-user-href"><a href="https://@example.com">example.com</a></div>' +
+      '<div id="scheme-stripped-trailing-slash"><a href="https://example.com/a/">example.com/a</a></div>' +
+      '<div id="scheme-stripped-dot-segment"><a href="https://example.com/a">example.com/x/../a</a></div>' +
+      '<div id="scheme-stripped-empty-query"><a href="https://example.com/a">example.com/a?</a></div>' +
+      '<div id="scheme-stripped-fragment"><a href="https://example.com/a#c">example.com/a#b</a></div>' +
+      '<div id="scheme-stripped-label"><a href="https://example.com/read">Read more</a></div>' +
       '<div id="plain-link">github.com/onsager-ai/k... <a href="https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0">github.com/onsager-ai/k...</a></div>' +
       '<div id="block-link">Read <a style="display:block" href="https://example.com/abc">example.com/a...</a></div>' +
       '<div id="contents"><span style="display:contents"><span>Visible child <a href="https://example.com/contents">example.com/con...</a></span></span></div>' +
@@ -57,6 +75,24 @@ try {
     assert.equal(await rendered('scheme'), 'Link http://example.com/a...');
     assert.equal(await rendered('wrong'), 'Link https://example.com/a...');
     assert.equal(await rendered('valid'), 'Link https://example.com/abc');
+    assert.equal(await rendered('scheme-stripped'), 'Link https://EXAMPLE.com/Case?x=1#part');
+    assert.equal(await rendered('scheme-stripped-origin'), 'Link https://agent-landscape.vercel.app');
+    assert.equal(await rendered('scheme-stripped-pathless-suffix'), 'example.com?x=1');
+    assert.equal(await rendered('scheme-stripped-wrong-host'), 'other.com/Case');
+    assert.equal(await rendered('scheme-stripped-wrong-path'), 'example.com/case');
+    assert.equal(await rendered('scheme-stripped-wrong-suffix'), 'example.com/Case?x=2#part');
+    for (const id of ['scheme-stripped-port-scheme', 'scheme-stripped-empty-fragment', 'scheme-stripped-user-label',
+      'scheme-stripped-empty-user-label', 'scheme-stripped-user-href', 'scheme-stripped-empty-user-href',
+      'scheme-stripped-trailing-slash', 'scheme-stripped-dot-segment', 'scheme-stripped-empty-query', 'scheme-stripped-fragment']) {
+      assert.match(await rendered(id), /example\.com/u, `${id} must not expand`);
+      assert.doesNotMatch(await rendered(id), /https:\/\//u, `${id} must retain its visible label`);
+    }
+    assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /https:\/\/example\.com:443\/a/u);
+    assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /http:\/\/example\.com:443\/a/u);
+    assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /http:\/\/example\.com\/a/u);
+    assert.equal(await rendered('scheme-stripped-port-scheme'), 'example.com:443/a');
+    assert.equal(await rendered('scheme-stripped-empty-userinfo-ellipsis'), 'example.com/a...');
+    assert.equal(await rendered('scheme-stripped-label'), 'Read more');
     assert.equal(await rendered('plain-link'), 'github.com/onsager-ai/k... https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0');
     assert.equal(await rendered('block-link'), 'Read\nhttps://example.com/abc');
     assert.equal(await rendered('contents'), 'Visible child https://example.com/contents');

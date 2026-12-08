@@ -69,10 +69,33 @@ export function observeContent(elements, kind) {
   for (const anchor of element.querySelectorAll('a[href]')) {
     if (!isElementVisible(anchor) || hasHiddenAncestor(anchor)) continue;
     const label = anchor.innerText.trim();
-    if (!/(?:\.\.\.|…)$/u.test(label)) continue;
+    const ellipsized = /(?:\.\.\.|…)$/u.test(label);
     try {
-      const url = new URL(anchor.getAttribute('href'), anchor.baseURI);
+      const rawHref = anchor.getAttribute('href');
+      const url = new URL(rawHref, anchor.baseURI);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+      const hrefMatch = /^(https?:\/\/)([^/?#]*)([\s\S]*)$/iu.exec(rawHref);
+      const visibleLabel = label.trim();
+      const labelDelimiter = visibleLabel.search(/[/?#]/u);
+      const hrefAuthority = hrefMatch?.[2];
+      const labelAuthority = labelDelimiter < 0 ? visibleLabel : visibleLabel.slice(0, labelDelimiter);
+      if (hrefAuthority?.includes('@') || labelAuthority.includes('@')) continue;
+      if (!ellipsized) {
+        if (!hrefMatch || /\s/u.test(rawHref) || rawHref !== rawHref.trim() ||
+            /\s|:\/\//u.test(visibleLabel) ||
+            !hrefAuthority) continue;
+        const hrefTail = hrefMatch[3];
+        const labelTail = labelDelimiter < 0 ? '' : visibleLabel.slice(labelDelimiter);
+        let displayUrl;
+        try { displayUrl = new URL(`${url.protocol}//${visibleLabel}`); } catch { continue; }
+        const bareOrigin = labelTail === '' && (hrefTail === '' || hrefTail === '/');
+        if (displayUrl.protocol !== url.protocol || displayUrl.username || displayUrl.password ||
+            displayUrl.hostname !== url.hostname || displayUrl.port !== url.port ||
+            hrefAuthority.toLowerCase() !== labelAuthority.toLowerCase() ||
+            (!bareOrigin && labelTail !== hrefTail)) continue;
+        expandedLinks.set(anchor, `${url.protocol}//${label}`);
+        continue;
+      }
       const visiblePrefix = label.endsWith('...') ? label.slice(0, -3) : label.slice(0, -1);
       if (!visiblePrefix) continue;
       const scheme = /^(https?):\/\//iu.exec(visiblePrefix)?.[1]?.toLowerCase();
