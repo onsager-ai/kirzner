@@ -77,10 +77,13 @@ export function observeContent(elements, kind) {
       if (!ellipsized) {
         if (!/^https?:\/\//iu.test(rawHref) || /^https?:\/\//iu.test(label)) continue;
         const displayUrl = new URL(`https://${label}`);
+        const visibleDelimiter = label.search(/[/?#]/u);
+        const hasVisiblePath = visibleDelimiter >= 0 && label[visibleDelimiter] === '/';
         if (displayUrl.username || displayUrl.password ||
             displayUrl.hostname.toLowerCase() !== url.hostname.toLowerCase() || displayUrl.port !== url.port ||
+            (!hasVisiblePath && /[?#]/u.test(label)) ||
             `${displayUrl.pathname}${displayUrl.search}${displayUrl.hash}` !== `${url.pathname}${url.search}${url.hash}`) continue;
-        expandedLinks.set(anchor, url.href);
+        expandedLinks.set(anchor, `${url.protocol}//${label}`);
         continue;
       }
       const visiblePrefix = label.endsWith('...') ? label.slice(0, -3) : label.slice(0, -1);

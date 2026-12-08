@@ -34,6 +34,8 @@ try {
       '<div id="wrong">Link <a href="https://example.com/other">https://example.com/a...</a></div>' +
       '<div id="valid">Link <a href="https://example.com/abc">example.com/a...</a></div>' +
       '<div id="scheme-stripped">Link <a href="https://Example.com/Case?x=1#part">EXAMPLE.com/Case?x=1#part</a></div>' +
+      '<div id="scheme-stripped-origin">Link <a href="https://agent-landscape.vercel.app/">agent-landscape.vercel.app</a></div>' +
+      '<div id="scheme-stripped-pathless-suffix"><a href="https://example.com/?x=1">example.com?x=1</a></div>' +
       '<div id="scheme-stripped-wrong-host"><a href="https://example.com/Case">other.com/Case</a></div>' +
       '<div id="scheme-stripped-wrong-path"><a href="https://example.com/Case">example.com/case</a></div>' +
       '<div id="scheme-stripped-wrong-suffix"><a href="https://example.com/Case?x=1#part">example.com/Case?x=2#part</a></div>' +
@@ -62,7 +64,9 @@ try {
     assert.equal(await rendered('scheme'), 'Link http://example.com/a...');
     assert.equal(await rendered('wrong'), 'Link https://example.com/a...');
     assert.equal(await rendered('valid'), 'Link https://example.com/abc');
-    assert.equal(await rendered('scheme-stripped'), 'Link https://example.com/Case?x=1#part');
+    assert.equal(await rendered('scheme-stripped'), 'Link https://EXAMPLE.com/Case?x=1#part');
+    assert.equal(await rendered('scheme-stripped-origin'), 'Link https://agent-landscape.vercel.app');
+    assert.equal(await rendered('scheme-stripped-pathless-suffix'), 'example.com?x=1');
     assert.equal(await rendered('scheme-stripped-wrong-host'), 'other.com/Case');
     assert.equal(await rendered('scheme-stripped-wrong-path'), 'example.com/case');
     assert.equal(await rendered('scheme-stripped-wrong-suffix'), 'example.com/Case?x=2#part');
