@@ -21,9 +21,10 @@ trap 'exit 143' TERM
 : "${DUHEM_BIN:?DUHEM_BIN must point to pinned Duhem}"
 : "${DUHEM_SIDECAR_DIR:?Duhem browser sidecar missing}"
 block_checker="$work/block-information.mjs"
-pin=9d7ff2afb75aa7e808a0b054e16a0ecd89c2d5a3
+pin=60f4ba75c4787ed4a606447c145d103dc8d5527b
 curl --fail --silent --show-error --location \
   "https://raw.githubusercontent.com/onsager-ai/onsager/$pin/checks/ui/block-information.mjs" --output "$block_checker"
+printf '%s  %s\n' 0c23172fb0b4ef56d79ab551a421d2e3ee3a568f58eeb06c898836db16921136 "$block_checker" | sha256sum --check
 node scripts/release-gate/ui27-checker-fixtures.mjs "$block_checker" "$DUHEM_SIDECAR_DIR/node_modules/playwright/index.mjs"
 "$DUHEM_BIN" validate qa/kirzner-release-gate.vd.yml
 stage="$work/release"; mkdir -p "$stage"
