@@ -115,7 +115,8 @@ export function observeContent(elements, kind) {
       const previous = children[index - 1];
       const block = child.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(child).display);
       const previousBlock = previous?.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(previous).display);
-      return value + (value && (block || previousBlock) && !value.endsWith('\n') ? '\n' : '') + part;
+      const prefix = block || previousBlock ? value.trimEnd() : value;
+      return prefix + (prefix && (block || previousBlock) && !prefix.endsWith('\n') ? '\n' : '') + part;
     }, '');
     return text;
   };
