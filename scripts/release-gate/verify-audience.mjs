@@ -116,7 +116,9 @@ export function observeContent(elements, kind) {
       const piece = extract(child);
       const isBlock = child.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(child).display);
       if (!piece) {
-        if (child.nodeType === Node.ELEMENT_NODE && isBlock && isElementVisible(child) && child !== badge) {
+        if (child.nodeType === Node.ELEMENT_NODE && isBlock && isElementVisible(child) && child !== badge &&
+            getComputedStyle(child).position !== 'absolute' && getComputedStyle(child).position !== 'fixed' &&
+            getComputedStyle(child).cssFloat === 'none') {
           prevWasBlock = true;
         }
         continue;
