@@ -110,16 +110,19 @@ export function observeContent(elements, kind) {
     if (node.tagName === 'BR') return '\n';
     if (!containsReplacement(node)) return node.innerText;
     const children = [...node.childNodes];
-    const parts = children.map(extract);
-    const text = parts.reduce((value, part, index) => {
-      if (!part) return value;
-      const child = children[index];
-      const previous = children[index - 1];
-      const block = child.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(child).display);
-      const previousBlock = previous?.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(previous).display);
-      const prefix = block || previousBlock ? value.trimEnd() : value;
-      return prefix + (prefix && (block || previousBlock) && !prefix.endsWith('\n') ? '\n' : '') + part;
-    }, '');
+    let text = '';
+    let prevWasBlock = false;
+    for (const child of children) {
+      const piece = extract(child);
+      if (!piece) continue;
+      const isBlock = child.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(child).display);
+      if (text && (isBlock || prevWasBlock)) {
+        text = text.trimEnd();
+        if (text && !text.endsWith('\n')) text += '\n';
+      }
+      text += piece;
+      prevWasBlock = isBlock;
+    }
     return text;
   };
   let text = extract(element).trim();

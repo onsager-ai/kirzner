@@ -35,7 +35,9 @@ try {
       '<div id="valid">Link <a href="https://example.com/abc">example.com/a...</a></div>' +
       '<div id="plain-link">github.com/onsager-ai/k... <a href="https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0">github.com/onsager-ai/k...</a></div>' +
       '<div id="block-link">Read <a style="display:block" href="https://example.com/abc">example.com/a...</a></div>' +
-      '<div id="contents"><span style="display:contents"><span>Visible child</span></span></div>');
+      '<div id="contents"><span style="display:contents"><span>Visible child <a href="https://example.com/contents">example.com/con...</a></span></span></div>' +
+      '<div id="inline-flex-badge">Body<div style="display:inline-flex"><span aria-label="Post 1 of 4">1/4</span></div></div>' +
+      '<div id="empty-between-block-link">Before <a style="display:block" href="https://example.com/abc">example.com/a...</a><span style="display:none"></span>Next</div>');
     const rendered = async id => (await page.locator(`#${id}`).evaluateAll(observeContent, 'bluesky')).text;
     assert.equal(await rendered('hidden'), 'Visible');
     assert.equal(await rendered('trailing'), 'Approved body');
@@ -52,7 +54,9 @@ try {
     assert.equal(await rendered('valid'), 'Link https://example.com/abc');
     assert.equal(await rendered('plain-link'), 'github.com/onsager-ai/k... https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0');
     assert.equal(await rendered('block-link'), 'Read\nhttps://example.com/abc');
-    assert.equal(await rendered('contents'), 'Visible child');
+    assert.equal(await rendered('contents'), 'Visible child https://example.com/contents');
+    assert.equal(await rendered('inline-flex-badge'), 'Body');
+    assert.equal(await rendered('empty-between-block-link'), 'Before\nhttps://example.com/abc\nNext');
   } finally {
     await rendererBrowser.close();
   }
