@@ -19,28 +19,59 @@ export function textDigest(text) {
   return sha256(text.normalize('NFC').replace(/\s+/gu, ' ').trim());
 }
 
-export function renderedContentText(element, kind) {
-  if (kind !== 'bluesky') return element.innerText;
-  const content = element.cloneNode(true);
-  for (const badge of content.querySelectorAll('span[aria-label]')) {
-    const match = /^Post (\d+) of (\d+)$/.exec(badge.getAttribute('aria-label'));
-    if (match && badge.textContent.trim() === `${match[1]}/${match[2]}`) badge.remove();
-  }
-  for (const anchor of content.querySelectorAll('a[href]')) {
-    const label = anchor.innerText.trim();
-    if (!/(?:\.\.\.|…)$/u.test(label)) continue;
-    try {
-      const destination = new URL(anchor.href);
-      if (!['http:', 'https:'].includes(destination.protocol) || destination.username || destination.password) continue;
-      const prefix = label.replace(/(?:\.\.\.|…)$/u, '').replace(/^https?:\/\//iu, '');
-      if (prefix && `${destination.host}${destination.pathname}`.startsWith(prefix)) {
-        anchor.textContent = destination.href;
+export function observeContent(elements, kind) {
+  const visible = elements.filter(element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) &&
+    element.getClientRects().length > 0);
+  if (visible.length !== 1) return { visibleMatches: visible.length, text: null };
+  const element = visible[0];
+  let text = element.innerText;
+  if (kind === 'bluesky') {
+    for (const badge of element.querySelectorAll('span[aria-label]')) {
+      const match = /^Post (\d+) of (\d+)$/.exec(badge.getAttribute('aria-label'));
+      if (!match || badge.innerText.trim() !== `${match[1]}/${match[2]}` || badge.closest('p')) continue;
+      const suffix = `${match[1]}/${match[2]}`;
+      if (text !== suffix && !text.endsWith(`\n${suffix}`)) continue;
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      let afterBadge = false;
+      let trailingText = '';
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (badge.contains(node)) { afterBadge = true; continue; }
+        if (!afterBadge) continue;
+        const parent = node.parentElement;
+        if (parent?.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) && node.getClientRects().length) {
+          trailingText += node.textContent;
+        }
       }
-    } catch {
-      // Keep an invalid destination's visible label so it cannot normalize to approved copy.
+      if (trailingText.trim()) continue;
+      text = text === suffix ? '' : text.slice(0, -suffix.length).replace(/\n$/u, '');
+      break;
+    }
+    for (const anchor of element.querySelectorAll('a[href]')) {
+      const label = anchor.innerText.trim();
+      if (!/(?:\.\.\.|…)$/u.test(label)) continue;
+      try {
+        const destination = new URL(anchor.href);
+        if (!['http:', 'https:'].includes(destination.protocol) || destination.username || destination.password) continue;
+        const visibleLabel = label.replace(/(?:\.\.\.|…)$/u, '');
+        const scheme = /^(https?):\/\//iu.exec(visibleLabel)?.[1]?.toLowerCase();
+        if (scheme && destination.protocol !== `${scheme}:`) continue;
+        const prefix = scheme ? visibleLabel.slice(visibleLabel.indexOf('://') + 3) : visibleLabel.replace(/^https?:\/\//iu, '');
+        const slash = prefix.search(/[/?#]/u);
+        const prefixHost = slash < 0 ? prefix : prefix.slice(0, slash);
+        const prefixPath = slash < 0 ? '' : prefix.slice(slash);
+        const target = `${destination.host}${destination.pathname}${destination.search}${destination.hash}`;
+        if (prefixHost && destination.host.toLowerCase().startsWith(prefixHost.toLowerCase()) &&
+            target.slice(destination.host.length).startsWith(prefixPath)) {
+          const start = text.indexOf(label);
+          if (start >= 0) text = text.slice(0, start) + destination.href + text.slice(start + label.length);
+        }
+      } catch {
+        // Keep invalid destinations' visible labels.
+      }
     }
   }
-  return content.innerText;
+  return { visibleMatches: 1, text };
 }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -234,14 +265,14 @@ async function observe(browser, output) {
     const contentSha256 = [];
     if (output.kind !== 'share-image') {
       for (const [selectorIndex, expected] of output.content.entries()) {
-        const content = page.locator(expected.selector).filter({ visible: true });
+        const content = page.locator(expected.selector);
         try {
           await content.first().waitFor({ state: 'visible' });
-          const visibleMatches = await content.count();
-          if (visibleMatches !== 1) {
-            return { ...result, status: 'content-unobservable', selectorIndex, visibleMatches };
+          const observation = await content.evaluateAll(observeContent, output.kind);
+          if (observation.visibleMatches !== 1) {
+            return { ...result, status: 'content-unobservable', selectorIndex, visibleMatches: observation.visibleMatches };
           }
-          contentSha256.push(textDigest(await content.first().evaluate(renderedContentText, output.kind)));
+          contentSha256.push(textDigest(observation.text));
         } catch {
           if (challenge()) return { ...result, status: 'challenge-required' };
           if (login() || await loginForm.first().isVisible()) return { ...result, status: 'login-required' };

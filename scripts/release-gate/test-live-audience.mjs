@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from '../../frontend/node_modules/playwright-core/index.mjs';
-import { renderedContentText, textDigest } from './verify-audience.mjs';
+import { observeContent, textDigest } from './verify-audience.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'kirzner-audience-'));
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -20,20 +20,19 @@ try {
   const rendererBrowser = await chromium.launch();
   try {
     const page = await rendererBrowser.newPage();
-    const releaseUrl = 'https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0';
-    await page.setContent('<div id="badge">Approved body <span aria-label="Post 1 of 4">1/4</span></div>' +
-      '<div id="edited">Altered body <span aria-label="Post 1 of 4">1/4</span></div>' +
-      '<div id="literal">Approved body mentions 1/4 in the copy</div>' +
-      '<div id="link">Release notes: <a href="' + releaseUrl + '">github.com/onsager-ai/k...</a></div>' +
-      '<div id="wrong-href">Release notes: <a href="https://github.com/onsager-ai/other/releases/tag/wrong">github.com/onsager-ai/k...</a></div>' +
-      '<div id="misleading">Release notes: <a href="' + releaseUrl + '">official site...</a></div>');
-    const rendered = id => page.locator(`#${id}`).evaluate(renderedContentText, 'bluesky');
-    assert.equal(textDigest(await rendered('badge')), textDigest('Approved body'));
-    assert.notEqual(textDigest(await rendered('edited')), textDigest('Approved body'));
-    assert.equal(textDigest(await rendered('literal')), textDigest('Approved body mentions 1/4 in the copy'));
-    assert.equal(textDigest(await rendered('link')), textDigest('Release notes: ' + releaseUrl));
-    assert.notEqual(textDigest(await rendered('wrong-href')), textDigest('Release notes: ' + releaseUrl));
-    assert.notEqual(textDigest(await rendered('misleading')), textDigest('Release notes: ' + releaseUrl));
+    await page.setContent('<div id="hidden">Visible <span style="display:none">secret</span><span aria-label="Post 1 of 4" style="display:block">1/4</span></div>' +
+      '<div id="trailing">Approved body<span aria-label="Post 1 of 4" style="display:block">1/4</span></div>' +
+      '<div id="embedded"><p>Body <span aria-label="Post 1 of 4">1/4</span> continues</p></div>' +
+      '<div id="scheme">Link <a href="https://example.com/abc">http://example.com/a...</a></div>' +
+      '<div id="wrong">Link <a href="https://example.com/other">https://example.com/a...</a></div>' +
+      '<div id="valid">Link <a href="https://example.com/abc">example.com/a...</a></div>');
+    const rendered = async id => (await page.locator(`#${id}`).evaluateAll(observeContent, 'bluesky')).text;
+    assert.equal(await rendered('hidden'), 'Visible');
+    assert.equal(await rendered('trailing'), 'Approved body');
+    assert.equal(await rendered('embedded'), 'Body 1/4 continues');
+    assert.equal(await rendered('scheme'), 'Link http://example.com/a...');
+    assert.equal(await rendered('wrong'), 'Link https://example.com/a...');
+    assert.equal(await rendered('valid'), 'Link https://example.com/abc');
   } finally {
     await rendererBrowser.close();
   }
