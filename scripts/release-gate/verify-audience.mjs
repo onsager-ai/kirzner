@@ -69,10 +69,20 @@ export function observeContent(elements, kind) {
   for (const anchor of element.querySelectorAll('a[href]')) {
     if (!isElementVisible(anchor) || hasHiddenAncestor(anchor)) continue;
     const label = anchor.innerText.trim();
-    if (!/(?:\.\.\.|…)$/u.test(label)) continue;
+    const ellipsized = /(?:\.\.\.|…)$/u.test(label);
     try {
-      const url = new URL(anchor.getAttribute('href'), anchor.baseURI);
+      const rawHref = anchor.getAttribute('href');
+      const url = new URL(rawHref, anchor.baseURI);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+      if (!ellipsized) {
+        if (!/^https?:\/\//iu.test(rawHref) || /^https?:\/\//iu.test(label)) continue;
+        const displayUrl = new URL(`https://${label}`);
+        if (displayUrl.username || displayUrl.password ||
+            displayUrl.hostname.toLowerCase() !== url.hostname.toLowerCase() || displayUrl.port !== url.port ||
+            `${displayUrl.pathname}${displayUrl.search}${displayUrl.hash}` !== `${url.pathname}${url.search}${url.hash}`) continue;
+        expandedLinks.set(anchor, url.href);
+        continue;
+      }
       const visiblePrefix = label.endsWith('...') ? label.slice(0, -3) : label.slice(0, -1);
       if (!visiblePrefix) continue;
       const scheme = /^(https?):\/\//iu.exec(visiblePrefix)?.[1]?.toLowerCase();

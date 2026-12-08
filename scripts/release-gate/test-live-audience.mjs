@@ -33,6 +33,11 @@ try {
       '<div id="scheme">Link <a href="https://example.com/abc">http://example.com/a...</a></div>' +
       '<div id="wrong">Link <a href="https://example.com/other">https://example.com/a...</a></div>' +
       '<div id="valid">Link <a href="https://example.com/abc">example.com/a...</a></div>' +
+      '<div id="scheme-stripped">Link <a href="https://Example.com/Case?x=1#part">EXAMPLE.com/Case?x=1#part</a></div>' +
+      '<div id="scheme-stripped-wrong-host"><a href="https://example.com/Case">other.com/Case</a></div>' +
+      '<div id="scheme-stripped-wrong-path"><a href="https://example.com/Case">example.com/case</a></div>' +
+      '<div id="scheme-stripped-wrong-suffix"><a href="https://example.com/Case?x=1#part">example.com/Case?x=2#part</a></div>' +
+      '<div id="scheme-stripped-label"><a href="https://example.com/read">Read more</a></div>' +
       '<div id="plain-link">github.com/onsager-ai/k... <a href="https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0">github.com/onsager-ai/k...</a></div>' +
       '<div id="block-link">Read <a style="display:block" href="https://example.com/abc">example.com/a...</a></div>' +
       '<div id="contents"><span style="display:contents"><span>Visible child <a href="https://example.com/contents">example.com/con...</a></span></span></div>' +
@@ -57,6 +62,11 @@ try {
     assert.equal(await rendered('scheme'), 'Link http://example.com/a...');
     assert.equal(await rendered('wrong'), 'Link https://example.com/a...');
     assert.equal(await rendered('valid'), 'Link https://example.com/abc');
+    assert.equal(await rendered('scheme-stripped'), 'Link https://example.com/Case?x=1#part');
+    assert.equal(await rendered('scheme-stripped-wrong-host'), 'other.com/Case');
+    assert.equal(await rendered('scheme-stripped-wrong-path'), 'example.com/case');
+    assert.equal(await rendered('scheme-stripped-wrong-suffix'), 'example.com/Case?x=2#part');
+    assert.equal(await rendered('scheme-stripped-label'), 'Read more');
     assert.equal(await rendered('plain-link'), 'github.com/onsager-ai/k... https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0');
     assert.equal(await rendered('block-link'), 'Read\nhttps://example.com/abc');
     assert.equal(await rendered('contents'), 'Visible child https://example.com/contents');
