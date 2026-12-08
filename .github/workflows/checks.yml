@@ -30,7 +30,7 @@ jobs:
         run: bash scripts/release-gate/test-deploy-verify-guards.sh
       - name: Verify live app gate with synthetic HTTP controls
         run: bash scripts/release-gate/test-live-app.sh
-      - run: node --check scripts/verify-credential-vectors.mjs && node --check scripts/verify-browser-prefill.mjs && node --check scripts/release-gate/validate-duhem-evidence.mjs
+      - run: node --check scripts/verify-credential-vectors.mjs && node --check scripts/verify-browser-prefill.mjs && node --check scripts/release-gate/validate-duhem-evidence.mjs && node --check scripts/release-gate/check-queue-information.mjs && node --check scripts/release-gate/ui27-checker-fixtures.mjs
       - run: cargo fmt --all -- --check
       - run: node scripts/verify-credential-vectors.mjs
       - run: cargo clippy --all-targets --locked -- -D warnings

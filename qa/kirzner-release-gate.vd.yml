@@ -337,6 +337,10 @@ criteria:
         assertions: *assert390
   - id: publishing-queue-information
     description: The publishing queue shows an empty state in one compact row and each decision-summary metric once.
+    # Bind the state check to its empty p.queue-item row. The containing
+    # section.card.queue-list also owns the Exceptions heading and interactive
+    # filter controls, so it is not an empty-state-only card under UI-27. The
+    # empty row itself must remain compact and must not acquire .card styling.
     checks:
       - id: queue-information-390
         steps:

@@ -13,7 +13,7 @@ await runBlockInformation(chromium, [[lightOrigin, 'light'], [darkOrigin, 'dark'
   states: [{
     id: 'no-matching-exceptions',
     selector: 'main p.queue-item:text-is("No matching exceptions.")',
-    state: 'empty', maxHeight: 48, required: true,
+    state: 'empty', maxHeight: 48, fullCard: '.card', required: true,
   }],
   metrics: ['Pending Approval', 'Verify Live', 'Blocked', 'Published 7d'].map(label => ({
     key: label + '/publishing-queue',
