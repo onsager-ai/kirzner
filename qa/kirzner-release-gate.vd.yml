@@ -4,6 +4,8 @@ inputs:
   url_360_dark: { type: string }
   url_390_light: { type: string }
   url_390_dark: { type: string }
+  block_checker: { type: string }
+  browser_sidecar: { type: string }
 criteria:
   - id: mobile-360-light
     description: Kirzner routes render at 360×800 in light mode.
@@ -333,3 +335,20 @@ criteria:
                 uses: ui/observe-console
                 with: { window: { from_step: credentials, duration: 3s } }
         assertions: *assert390
+  - id: publishing-queue-information
+    description: The publishing queue shows an empty state in one compact row and each decision-summary metric once.
+    # Bind the state check to its empty p.queue-item row. The containing
+    # section.card.queue-list also owns the Exceptions heading and interactive
+    # filter controls, so it is not an empty-state-only card under UI-27. The
+    # empty row itself must remain compact and must not acquire .card styling.
+    checks:
+      - id: queue-information-390
+        steps:
+          - id: queue_information
+            uses: cli/invoke
+            with:
+              command: [node, scripts/release-gate/check-queue-information.mjs, '$inputs.url_390_light', '$inputs.url_390_dark', '$inputs.block_checker', '$inputs.browser_sidecar']
+              timeout: 45s
+            outputs: { status: exit_code, evidence: stdout }
+        assertions:
+          - $steps.queue_information.outputs.status == 0
