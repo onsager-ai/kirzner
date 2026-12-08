@@ -114,8 +114,13 @@ export function observeContent(elements, kind) {
     let prevWasBlock = false;
     for (const child of children) {
       const piece = extract(child);
-      if (!piece) continue;
       const isBlock = child.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(child).display);
+      if (!piece) {
+        if (child.nodeType === Node.ELEMENT_NODE && isBlock && isElementVisible(child) && child !== badge) {
+          prevWasBlock = true;
+        }
+        continue;
+      }
       if (text && (isBlock || prevWasBlock)) {
         text = text.trimEnd();
         if (text && !text.endsWith('\n')) text += '\n';
