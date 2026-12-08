@@ -20,11 +20,11 @@ try {
   const rendererBrowser = await chromium.launch();
   try {
     const page = await rendererBrowser.newPage();
-    await page.setContent('<div id="hidden">Visible <span style="display:none">secret</span><span aria-label="Post 1 of 4" style="display:block">1/4</span></div>' +
-      '<div id="trailing">Approved body<span aria-label="Post 1 of 4" style="display:block">1/4</span></div>' +
+    await page.setContent('<div id="hidden">Visible <span style="display:none">secret</span><div><span aria-label="Post 1 of 4" style="display:block">1/4</span></div></div>' +
+      '<div id="trailing">Approved body<div><span aria-label="Post 1 of 4" style="display:block">1/4</span></div></div>' +
       '<div id="embedded"><p>Body <span aria-label="Post 1 of 4">1/4</span> continues</p></div>' +
       '<div id="embedded-end"><p>Body <span aria-label="Post 1 of 4">1/4</span></p></div>' +
-      '<div id="trailing-space">Approved body<span aria-label="Post 1 of 4" style="display:block">1/4</span> </div>' +
+      '<div id="trailing-space">Approved body<div><span aria-label="Post 1 of 4" style="display:block">1/4</span></div> </div>' +
       '<div id="hidden-badge">Body <span aria-label="Post 1 of 4" style="display:none">1/4</span><br>1/4</div>' +
       '<div id="hidden-link">https://example.com/abc <a href="https://example.com/abc" style="display:none">https://example.com/a...</a></div>' +
       '<div id="exact-link">https://example.com/abc <a href="https://example.com/abc">https://example.com/a...</a></div>' +
