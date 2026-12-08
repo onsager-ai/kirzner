@@ -91,7 +91,7 @@ export function ExceptionQueue() {
     .filter(action => action.publish_attempt_id && (action.completed_at ?? action.recorded_at) >= cutoff)
 
   return <>
-    <QueueSummary loading={view.loading} counts={view.loading || view.error ? undefined : [
+    <QueueSummary loading={!view.error && view.loading} counts={view.loading || view.error ? undefined : [
       drafts.filter(row => row.category === 'Pending Approval').length + proposals.length,
       drafts.filter(row => row.category === 'Verify Live').length,
       drafts.filter(row => row.category === 'Blocked').length,

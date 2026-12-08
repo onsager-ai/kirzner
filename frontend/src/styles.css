@@ -318,7 +318,7 @@ circle.chart-dot { fill: var(--warning); stroke: var(--card); stroke-width: 1.5;
 .chart-swatch.chart-line { width: 13px; height: 2px; background: var(--good); }
 .chart-swatch.chart-dot { border-radius: 50%; background: var(--warning); }
 .chart-legend [aria-pressed="true"] :is(.chart-line, .chart-dot) { background: currentColor; }
-.chart-tooltip { position: absolute; z-index: var(--onsager-z-popover); top: 8px; width: min(244px, 100%); padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--raised); box-shadow: 0 4px 14px var(--glass-shadow); pointer-events: none; }
+.chart-tooltip { position: absolute; z-index: var(--onsager-z-popover); top: 8px; width: min(244px, 100%); padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--raised); box-shadow: var(--glass-shadow); pointer-events: none; }
 .mobile-fold { position: relative; display: none; flex: none; }
 .mobile-fold > summary { list-style: none; cursor: pointer; }
 .mobile-fold > summary::-webkit-details-marker { display: none; }
