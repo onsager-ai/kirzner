@@ -38,7 +38,7 @@ try {
     assert.equal(await rendered('trailing-space'), 'Approved body');
     assert.equal(await rendered('hidden-badge'), 'Body\n1/4');
     assert.equal(await rendered('hidden-link'), 'https://example.com/abc');
-    assert.equal(await rendered('exact-link'), 'https://example.com/abc\nhttps://example.com/abc');
+    assert.equal(await rendered('exact-link'), 'https://example.com/abc https://example.com/abc');
     assert.equal(await rendered('spoof'), 'example.com/a...');
     assert.equal(await rendered('opacity'), 'Still visible to Playwright');
     assert.equal(await rendered('embedded'), 'Body 1/4 continues');
