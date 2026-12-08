@@ -20,8 +20,7 @@ export function textDigest(text) {
 }
 
 export function observeContent(elements, kind) {
-  const visible = elements.filter(element => element.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true }) &&
-    element.getClientRects().length > 0);
+  const visible = elements;
   if (visible.length !== 1) return { visibleMatches: visible.length, text: null };
   const element = visible[0];
   if (kind !== 'bluesky') return { visibleMatches: 1, text: element.innerText };
@@ -29,7 +28,7 @@ export function observeContent(elements, kind) {
   const isElementVisible = el => {
     const style = getComputedStyle(el);
     return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse' &&
-      el.getClientRects().length > 0;
+      (style.display === 'contents' || el.getClientRects().length > 0);
   };
   const hasHiddenAncestor = node => {
     for (let parent = node; parent && parent !== element; parent = parent.parentElement) {
@@ -38,6 +37,7 @@ export function observeContent(elements, kind) {
     return false;
   };
   let badge = null;
+  const blockDisplays = new Set(['block', 'flex', 'grid', 'list-item', 'table', 'table-row', 'flow-root']);
   for (const candidate of element.querySelectorAll('span[aria-label]')) {
     const match = /^Post (\d+) of (\d+)$/.exec(candidate.getAttribute('aria-label'));
     if (!match || !isElementVisible(candidate) || hasHiddenAncestor(candidate) ||
@@ -53,7 +53,14 @@ export function observeContent(elements, kind) {
       range.selectNodeContents(textNode);
       if (range.getClientRects().length && textNode.nodeValue.trim()) { trailing = true; break; }
     }
-    if (!trailing) { badge = candidate; break; }
+    let badgeBlock = candidate.parentElement;
+    while (badgeBlock && badgeBlock !== element && !blockDisplays.has(getComputedStyle(badgeBlock).display)) {
+      badgeBlock = badgeBlock.parentElement;
+    }
+    if (!trailing && badgeBlock && badgeBlock !== element && badgeBlock.innerText.trim() === candidate.innerText.trim()) {
+      badge = candidate;
+      break;
+    }
   }
 
   const expandedLinks = new Map();
@@ -87,9 +94,6 @@ export function observeContent(elements, kind) {
   }
   if (!badge && expandedLinks.size === 0) return { visibleMatches: 1, text: element.innerText };
 
-  const blockTags = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DIV', 'DL', 'FIELDSET', 'FIGCAPTION',
-    'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV',
-    'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'UL']);
   const containsReplacement = node => node === badge || expandedLinks.has(node) ||
     [...(node.childNodes ?? [])].some(containsReplacement);
   const extract = node => {
@@ -109,8 +113,8 @@ export function observeContent(elements, kind) {
       if (!part) return value;
       const child = children[index];
       const previous = children[index - 1];
-      const block = child.nodeType === Node.ELEMENT_NODE && blockTags.has(child.tagName);
-      const previousBlock = previous?.nodeType === Node.ELEMENT_NODE && blockTags.has(previous.tagName);
+      const block = child.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(child).display);
+      const previousBlock = previous?.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(previous).display);
       return value + (value && (block || previousBlock) && !value.endsWith('\n') ? '\n' : '') + part;
     }, '');
     return text;

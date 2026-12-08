@@ -23,6 +23,7 @@ try {
     await page.setContent('<div id="hidden">Visible <span style="display:none">secret</span><span aria-label="Post 1 of 4" style="display:block">1/4</span></div>' +
       '<div id="trailing">Approved body<span aria-label="Post 1 of 4" style="display:block">1/4</span></div>' +
       '<div id="embedded"><p>Body <span aria-label="Post 1 of 4">1/4</span> continues</p></div>' +
+      '<div id="embedded-end"><p>Body <span aria-label="Post 1 of 4">1/4</span></p></div>' +
       '<div id="trailing-space">Approved body<span aria-label="Post 1 of 4" style="display:block">1/4</span> </div>' +
       '<div id="hidden-badge">Body <span aria-label="Post 1 of 4" style="display:none">1/4</span><br>1/4</div>' +
       '<div id="hidden-link">https://example.com/abc <a href="https://example.com/abc" style="display:none">https://example.com/a...</a></div>' +
@@ -31,7 +32,10 @@ try {
       '<div id="opacity" style="opacity:0">Still visible to Playwright</div>' +
       '<div id="scheme">Link <a href="https://example.com/abc">http://example.com/a...</a></div>' +
       '<div id="wrong">Link <a href="https://example.com/other">https://example.com/a...</a></div>' +
-      '<div id="valid">Link <a href="https://example.com/abc">example.com/a...</a></div>');
+      '<div id="valid">Link <a href="https://example.com/abc">example.com/a...</a></div>' +
+      '<div id="plain-link">github.com/onsager-ai/k... <a href="https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0">github.com/onsager-ai/k...</a></div>' +
+      '<div id="block-link">Read <a style="display:block" href="https://example.com/abc">example.com/a...</a></div>' +
+      '<div id="contents"><span style="display:contents"><span>Visible child</span></span></div>');
     const rendered = async id => (await page.locator(`#${id}`).evaluateAll(observeContent, 'bluesky')).text;
     assert.equal(await rendered('hidden'), 'Visible');
     assert.equal(await rendered('trailing'), 'Approved body');
@@ -42,9 +46,13 @@ try {
     assert.equal(await rendered('spoof'), 'example.com/a...');
     assert.equal(await rendered('opacity'), 'Still visible to Playwright');
     assert.equal(await rendered('embedded'), 'Body 1/4 continues');
+    assert.equal(await rendered('embedded-end'), 'Body 1/4');
     assert.equal(await rendered('scheme'), 'Link http://example.com/a...');
     assert.equal(await rendered('wrong'), 'Link https://example.com/a...');
     assert.equal(await rendered('valid'), 'Link https://example.com/abc');
+    assert.equal(await rendered('plain-link'), 'github.com/onsager-ai/k... https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0');
+    assert.equal(await rendered('block-link'), 'Read\nhttps://example.com/abc');
+    assert.equal(await rendered('contents'), 'Visible child');
   } finally {
     await rendererBrowser.close();
   }
