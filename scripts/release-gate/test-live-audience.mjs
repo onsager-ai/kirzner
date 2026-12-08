@@ -90,7 +90,7 @@ try {
     assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /https:\/\/example\.com:443\/a/u);
     assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /http:\/\/example\.com:443\/a/u);
     assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /http:\/\/example\.com\/a/u);
-    assert.match(await rendered('scheme-stripped-port-scheme'), /example\.com:443\/a/u);
+    assert.equal(await rendered('scheme-stripped-port-scheme'), 'example.com:443/a');
     assert.equal(await rendered('scheme-stripped-empty-userinfo-ellipsis'), 'example.com/a...');
     assert.equal(await rendered('scheme-stripped-label'), 'Read more');
     assert.equal(await rendered('plain-link'), 'github.com/onsager-ai/k... https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0');
