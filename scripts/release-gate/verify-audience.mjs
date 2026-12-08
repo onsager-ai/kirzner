@@ -20,25 +20,24 @@ export function textDigest(text) {
 }
 
 export function renderedContentText(element, kind) {
+  if (kind !== 'bluesky') return element.innerText;
   const content = element.cloneNode(true);
-  if (kind === 'bluesky') {
-    for (const badge of content.querySelectorAll('span[aria-label]')) {
-      const match = /^Post (\d+) of (\d+)$/.exec(badge.getAttribute('aria-label'));
-      if (match && badge.textContent.trim() === `${match[1]}/${match[2]}`) badge.remove();
-    }
-    for (const anchor of content.querySelectorAll('a[href]')) {
-      const label = anchor.innerText.trim();
-      if (!/(?:\.\.\.|…)$/u.test(label)) continue;
-      try {
-        const destination = new URL(anchor.href);
-        if (!['http:', 'https:'].includes(destination.protocol) || destination.username || destination.password) continue;
-        const prefix = label.replace(/(?:\.\.\.|…)$/u, '').replace(/^https?:\/\//iu, '');
-        if (prefix && `${destination.host}${destination.pathname}`.startsWith(prefix)) {
-          anchor.textContent = destination.href;
-        }
-      } catch {
-        // Keep an invalid destination's visible label so it cannot normalize to approved copy.
+  for (const badge of content.querySelectorAll('span[aria-label]')) {
+    const match = /^Post (\d+) of (\d+)$/.exec(badge.getAttribute('aria-label'));
+    if (match && badge.textContent.trim() === `${match[1]}/${match[2]}`) badge.remove();
+  }
+  for (const anchor of content.querySelectorAll('a[href]')) {
+    const label = anchor.innerText.trim();
+    if (!/(?:\.\.\.|…)$/u.test(label)) continue;
+    try {
+      const destination = new URL(anchor.href);
+      if (!['http:', 'https:'].includes(destination.protocol) || destination.username || destination.password) continue;
+      const prefix = label.replace(/(?:\.\.\.|…)$/u, '').replace(/^https?:\/\//iu, '');
+      if (prefix && `${destination.host}${destination.pathname}`.startsWith(prefix)) {
+        anchor.textContent = destination.href;
       }
+    } catch {
+      // Keep an invalid destination's visible label so it cannot normalize to approved copy.
     }
   }
   return content.innerText;
