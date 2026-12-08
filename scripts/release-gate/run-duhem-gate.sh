@@ -20,6 +20,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 : "${DUHEM_BIN:?DUHEM_BIN must point to pinned Duhem}"
 : "${DUHEM_SIDECAR_DIR:?Duhem browser sidecar missing}"
+block_checker="$work/block-information.mjs"
+pin=9d7ff2afb75aa7e808a0b054e16a0ecd89c2d5a3
+curl --fail --silent --show-error --location \
+  "https://raw.githubusercontent.com/onsager-ai/onsager/$pin/checks/ui/block-information.mjs" --output "$block_checker"
+"$DUHEM_BIN" validate qa/kirzner-release-gate.vd.yml
 stage="$work/release"; mkdir -p "$stage"
 tar -tzf kirzner-release.tar.gz | while IFS= read -r member; do [[ $member != /* && "/$member/" != *"/../"* ]] || { echo "Unsafe archive member: $member" >&2; exit 1; }; done
 tar -tvzf kirzner-release.tar.gz | while IFS= read -r entry; do [[ ${entry:0:1} != l && ${entry:0:1} != h ]] || { echo "Links are not allowed in release bundle: $entry" >&2; exit 1; }; done
@@ -37,6 +42,7 @@ status=0
 "$DUHEM_BIN" run --file qa/kirzner-release-gate.vd.yml --no-env-file --db "$work/duhem.db" --reporter json --capture always \
   --inputs url_360_light=http://127.0.0.1:4317 --inputs url_360_dark=http://127.0.0.1:4318 \
   --inputs url_390_light=http://127.0.0.1:4319 --inputs url_390_dark=http://127.0.0.1:4320 \
+  --inputs "block_checker=$block_checker" --inputs "browser_sidecar=$DUHEM_SIDECAR_DIR" \
   >duhem-evidence/verdict.json 2>duhem-evidence/duhem.stderr.log || status=$?
 candidate_run_id=$(node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));process.stdout.write(x.run_id||"")' "$PWD/duhem-evidence/verdict.json")
 [[ $candidate_run_id =~ ^[0-9A-HJKMNP-TV-Z]{26}$ ]] || { echo 'Duhem returned invalid run_id' >&2; exit 1; }
