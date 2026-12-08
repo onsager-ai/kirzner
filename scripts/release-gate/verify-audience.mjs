@@ -75,14 +75,23 @@ export function observeContent(elements, kind) {
       const url = new URL(rawHref, anchor.baseURI);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
       if (!ellipsized) {
-        if (!/^https?:\/\//iu.test(rawHref) || /^https?:\/\//iu.test(label)) continue;
-        const displayUrl = new URL(`https://${label}`);
-        const visibleDelimiter = label.search(/[/?#]/u);
-        const hasVisiblePath = visibleDelimiter >= 0 && label[visibleDelimiter] === '/';
-        if (displayUrl.username || displayUrl.password ||
-            displayUrl.hostname.toLowerCase() !== url.hostname.toLowerCase() || displayUrl.port !== url.port ||
-            (!hasVisiblePath && /[?#]/u.test(label)) ||
-            `${displayUrl.pathname}${displayUrl.search}${displayUrl.hash}` !== `${url.pathname}${url.search}${url.hash}`) continue;
+        const hrefMatch = /^(https?:\/\/)([^/?#]*)([\s\S]*)$/iu.exec(rawHref);
+        const visibleLabel = label.trim();
+        const labelDelimiter = visibleLabel.search(/[/?#]/u);
+        const labelAuthority = labelDelimiter < 0 ? visibleLabel : visibleLabel.slice(0, labelDelimiter);
+        if (!hrefMatch || /\s/u.test(rawHref) || rawHref !== rawHref.trim() ||
+            /\s|:\/\//u.test(visibleLabel) ||
+            (labelDelimiter >= 0 && visibleLabel.slice(0, labelDelimiter).includes('@'))) continue;
+        const hrefAuthority = hrefMatch[2];
+        const hrefTail = hrefMatch[3];
+        const labelTail = labelDelimiter < 0 ? '' : visibleLabel.slice(labelDelimiter);
+        let displayUrl;
+        try { displayUrl = new URL(`${url.protocol}//${visibleLabel}`); } catch { continue; }
+        const bareOrigin = labelTail === '' && (hrefTail === '' || hrefTail === '/');
+        if (displayUrl.protocol !== url.protocol || displayUrl.username || displayUrl.password ||
+            displayUrl.hostname !== url.hostname || displayUrl.port !== url.port ||
+            hrefAuthority.toLowerCase() !== labelAuthority.toLowerCase() ||
+            (!bareOrigin && labelTail !== hrefTail)) continue;
         expandedLinks.set(anchor, `${url.protocol}//${label}`);
         continue;
       }
