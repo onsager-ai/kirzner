@@ -24,6 +24,7 @@ block_checker="$work/block-information.mjs"
 pin=9d7ff2afb75aa7e808a0b054e16a0ecd89c2d5a3
 curl --fail --silent --show-error --location \
   "https://raw.githubusercontent.com/onsager-ai/onsager/$pin/checks/ui/block-information.mjs" --output "$block_checker"
+node scripts/release-gate/ui27-checker-fixtures.mjs "$block_checker" "$DUHEM_SIDECAR_DIR/node_modules/playwright/index.mjs"
 "$DUHEM_BIN" validate qa/kirzner-release-gate.vd.yml
 stage="$work/release"; mkdir -p "$stage"
 tar -tzf kirzner-release.tar.gz | while IFS= read -r member; do [[ $member != /* && "/$member/" != *"/../"* ]] || { echo "Unsafe archive member: $member" >&2; exit 1; }; done
