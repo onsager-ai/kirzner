@@ -54,8 +54,10 @@ export function observeContent(elements, kind) {
       if (range.getClientRects().length && textNode.nodeValue.trim()) { trailing = true; break; }
     }
     let badgeBlock = candidate.parentElement;
-    while (badgeBlock && badgeBlock !== element && !blockDisplays.has(getComputedStyle(badgeBlock).display)) {
-      badgeBlock = badgeBlock.parentElement;
+    if (badgeBlock && badgeBlock !== element && badgeBlock.innerText.trim() !== candidate.innerText.trim()) {
+      while (badgeBlock && badgeBlock !== element && !blockDisplays.has(getComputedStyle(badgeBlock).display)) {
+        badgeBlock = badgeBlock.parentElement;
+      }
     }
     if (!trailing && badgeBlock && badgeBlock !== element && badgeBlock.innerText.trim() === candidate.innerText.trim()) {
       badge = candidate;
