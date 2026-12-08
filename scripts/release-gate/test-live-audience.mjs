@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from '../../frontend/node_modules/playwright-core/index.mjs';
-import { textDigest } from './verify-audience.mjs';
+import { renderedContentText, textDigest } from './verify-audience.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'kirzner-audience-'));
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -17,6 +17,27 @@ const entrypoint = 'scripts/release-gate/verify-audience.mjs';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 let server;
 try {
+  const rendererBrowser = await chromium.launch();
+  try {
+    const page = await rendererBrowser.newPage();
+    const releaseUrl = 'https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0';
+    await page.setContent('<div id="badge">Approved body <span aria-label="Post 1 of 4">1/4</span></div>' +
+      '<div id="edited">Altered body <span aria-label="Post 1 of 4">1/4</span></div>' +
+      '<div id="literal">Approved body mentions 1/4 in the copy</div>' +
+      '<div id="link">Release notes: <a href="' + releaseUrl + '">github.com/onsager-ai/k...</a></div>' +
+      '<div id="wrong-href">Release notes: <a href="https://github.com/onsager-ai/other/releases/tag/wrong">github.com/onsager-ai/k...</a></div>' +
+      '<div id="misleading">Release notes: <a href="' + releaseUrl + '">official site...</a></div>');
+    const rendered = id => page.locator(`#${id}`).evaluate(renderedContentText, 'bluesky');
+    assert.equal(textDigest(await rendered('badge')), textDigest('Approved body'));
+    assert.notEqual(textDigest(await rendered('edited')), textDigest('Approved body'));
+    assert.equal(textDigest(await rendered('literal')), textDigest('Approved body mentions 1/4 in the copy'));
+    assert.equal(textDigest(await rendered('link')), textDigest('Release notes: ' + releaseUrl));
+    assert.notEqual(textDigest(await rendered('wrong-href')), textDigest('Release notes: ' + releaseUrl));
+    assert.notEqual(textDigest(await rendered('misleading')), textDigest('Release notes: ' + releaseUrl));
+  } finally {
+    await rendererBrowser.close();
+  }
+
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1',
     '-keyout', join(dir, 'key'), '-out', join(dir, 'cert')], { stdio: 'ignore' });
   const red = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEUlEQVR4nGP4z8DwH4QZMBgAoXkL9U3EmgcAAAAASUVORK5CYII=', 'base64');

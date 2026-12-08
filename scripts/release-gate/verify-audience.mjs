@@ -19,6 +19,31 @@ export function textDigest(text) {
   return sha256(text.normalize('NFC').replace(/\s+/gu, ' ').trim());
 }
 
+export function renderedContentText(element, kind) {
+  const content = element.cloneNode(true);
+  if (kind === 'bluesky') {
+    for (const badge of content.querySelectorAll('span[aria-label]')) {
+      const match = /^Post (\d+) of (\d+)$/.exec(badge.getAttribute('aria-label'));
+      if (match && badge.textContent.trim() === `${match[1]}/${match[2]}`) badge.remove();
+    }
+    for (const anchor of content.querySelectorAll('a[href]')) {
+      const label = anchor.innerText.trim();
+      if (!/(?:\.\.\.|…)$/u.test(label)) continue;
+      try {
+        const destination = new URL(anchor.href);
+        if (!['http:', 'https:'].includes(destination.protocol) || destination.username || destination.password) continue;
+        const prefix = label.replace(/(?:\.\.\.|…)$/u, '').replace(/^https?:\/\//iu, '');
+        if (prefix && `${destination.host}${destination.pathname}`.startsWith(prefix)) {
+          anchor.textContent = destination.href;
+        }
+      } catch {
+        // Keep an invalid destination's visible label so it cannot normalize to approved copy.
+      }
+    }
+  }
+  return content.innerText;
+}
+
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function requireValue(condition, message) {
@@ -213,11 +238,11 @@ async function observe(browser, output) {
         const content = page.locator(expected.selector).filter({ visible: true });
         try {
           await content.first().waitFor({ state: 'visible' });
-          const matches = await content.allInnerTexts();
-          if (matches.length !== 1) {
-            return { ...result, status: 'content-unobservable', selectorIndex, visibleMatches: matches.length };
+          const visibleMatches = await content.count();
+          if (visibleMatches !== 1) {
+            return { ...result, status: 'content-unobservable', selectorIndex, visibleMatches };
           }
-          contentSha256.push(textDigest(matches[0]));
+          contentSha256.push(textDigest(await content.first().evaluate(renderedContentText, output.kind)));
         } catch {
           if (challenge()) return { ...result, status: 'challenge-required' };
           if (login() || await loginForm.first().isVisible()) return { ...result, status: 'login-required' };
