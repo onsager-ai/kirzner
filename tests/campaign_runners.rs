@@ -1629,7 +1629,7 @@ impl Github {
                     None => StatusCode::NOT_FOUND.into_response(),
                 }
             }
-            (Method::GET, "/repos/org/repo/commits/tags%2Fv1%2Frc") => {
+            (Method::GET, "/repos/org/repo/commits/refs%2Ftags%2Fv1%2Frc") => {
                 assert_eq!(call.auth(), None);
                 response(200, json!({"sha": self.pin}))
             }

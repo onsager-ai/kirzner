@@ -81,3 +81,6 @@ shipped in the repository. Keep the previous release available until the
 verification script succeeds. If verification fails, restore the previous
 release and restart the service with its existing data directory and master
 key.
+
+See [audience verification](audience-verification.md) for the live deployment
+receipt and the delivery check for release announcements and exports.
