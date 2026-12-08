@@ -576,7 +576,9 @@ function bindMobileHandoffPack(sheet: HTMLDialogElement) {
     drag = undefined
     sheet.removeAttribute('data-dragging')
     sheet.style.removeProperty('--campaign-pack-drag')
-    if (finishedDrag?.handle && finishedDrag.distance !== undefined) sheet.setAttribute('data-suppress-handle-click', '')
+    if (finishedDrag?.handle && finishedDrag.distance !== undefined && time !== undefined && distance < Math.min(140, sheet.offsetHeight * 0.4) && !flick) {
+      sheet.setAttribute('data-suppress-handle-click', String(Date.now() + 400))
+    }
     if (time !== undefined && (distance >= Math.min(140, sheet.offsetHeight * 0.4) || flick)) sheet.close()
   }
 
@@ -586,6 +588,7 @@ function bindMobileHandoffPack(sheet: HTMLDialogElement) {
   }, { signal })
   sheet.addEventListener('close', () => {
     backdropPressed = false
+    sheet.removeAttribute('data-suppress-handle-click')
     unlock()
   }, { signal })
   sheet.addEventListener('pointerdown', event => {
@@ -686,12 +689,14 @@ function HandoffPack({ campaign, item, close, action, prefillCommand }: {
   }
 
   return <dialog ref={dialog} className="campaign-pack card" aria-labelledby="campaign-pack-title" onClose={close}>
-    <button type="button" data-ui-sheet-handle aria-label="Dismiss handoff pack" onClick={() => {
-      if (dialog.current?.hasAttribute('data-suppress-handle-click')) {
-        dialog.current.removeAttribute('data-suppress-handle-click')
+    <button type="button" data-ui-sheet-handle aria-label="Dismiss handoff pack" onClick={event => {
+      const sheet = dialog.current
+      const until = sheet?.getAttribute('data-suppress-handle-click')
+      sheet?.removeAttribute('data-suppress-handle-click')
+      if (event.detail !== 0 && Number(until) > Date.now()) {
         return
       }
-      dialog.current?.close()
+      sheet?.close()
     }}>
       <span aria-hidden="true"/>
     </button>
