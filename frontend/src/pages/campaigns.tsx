@@ -521,7 +521,7 @@ function bindMobileHandoffPack(sheet: HTMLDialogElement) {
   const { signal } = controller
   let pageY: number | undefined
   let backdropPressed = false
-  let drag: { id: number; x: number; y: number; started: number; distance?: number } | undefined
+  let drag: { id: number; x: number; y: number; started: number; handle: boolean; distance?: number } | undefined
 
   function unlock() {
     if (pageY === undefined) return
@@ -549,7 +549,7 @@ function bindMobileHandoffPack(sheet: HTMLDialogElement) {
     if (!mobile.matches || sheet.scrollTop > 0 || !(target instanceof Element)) return
     const handle = target.closest('[data-ui-sheet-handle]')
     const header = target.closest('.campaign-pack-header') && !target.closest('button')
-    if (handle || header) drag = { id, x, y, started }
+    if (handle || header) drag = { id, x, y, started, handle: Boolean(handle) }
   }
 
   function move(id: number, x: number, y: number) {
@@ -570,11 +570,15 @@ function bindMobileHandoffPack(sheet: HTMLDialogElement) {
   }
 
   function finish(time?: number) {
-    const distance = drag?.distance ?? 0
+    const finishedDrag = drag
+    const distance = finishedDrag?.distance ?? 0
     const flick = drag && time !== undefined && distance >= 36 && distance > Math.max(1, time - drag.started) * 0.65
     drag = undefined
     sheet.removeAttribute('data-dragging')
     sheet.style.removeProperty('--campaign-pack-drag')
+    if (finishedDrag?.handle && finishedDrag.distance !== undefined && time !== undefined && distance < Math.min(140, sheet.offsetHeight * 0.4) && !flick) {
+      sheet.setAttribute('data-suppress-handle-click', String(Date.now() + 400))
+    }
     if (time !== undefined && (distance >= Math.min(140, sheet.offsetHeight * 0.4) || flick)) sheet.close()
   }
 
@@ -582,8 +586,13 @@ function bindMobileHandoffPack(sheet: HTMLDialogElement) {
     finish()
     syncLock()
   }, { signal })
-  sheet.addEventListener('close', unlock, { signal })
+  sheet.addEventListener('close', () => {
+    backdropPressed = false
+    sheet.removeAttribute('data-suppress-handle-click')
+    unlock()
+  }, { signal })
   sheet.addEventListener('pointerdown', event => {
+    sheet.removeAttribute('data-suppress-handle-click')
     if (!event.isPrimary || event.button !== 0) return
     backdropPressed = event.target === sheet && outside(event.clientX, event.clientY)
     if (event.pointerType !== 'touch') start(event.target, event.pointerId, event.clientX, event.clientY, event.timeStamp)
@@ -596,9 +605,11 @@ function bindMobileHandoffPack(sheet: HTMLDialogElement) {
     if (event.pointerType !== 'touch' && drag?.id === event.pointerId) finish(event.timeStamp)
   }, { signal })
   window.addEventListener('pointercancel', event => {
+    backdropPressed = false
     if (event.pointerType !== 'touch' && drag?.id === event.pointerId) finish()
   }, { signal })
   sheet.addEventListener('touchstart', event => {
+    sheet.removeAttribute('data-suppress-handle-click')
     if (event.touches.length !== 1) {
       finish()
       return
@@ -617,11 +628,14 @@ function bindMobileHandoffPack(sheet: HTMLDialogElement) {
   sheet.addEventListener('touchcancel', () => finish(), { signal })
   sheet.addEventListener('click', event => {
     if (mobile.matches && backdropPressed && event.target === sheet && outside(event.clientX, event.clientY)) sheet.close()
+    backdropPressed = false
   }, { signal })
 
   syncLock()
   return () => {
     controller.abort()
+    backdropPressed = false
+    sheet.removeAttribute('data-suppress-handle-click')
     unlock()
   }
 }
@@ -675,7 +689,15 @@ function HandoffPack({ campaign, item, close, action, prefillCommand }: {
   }
 
   return <dialog ref={dialog} className="campaign-pack card" aria-labelledby="campaign-pack-title" onClose={close}>
-    <button type="button" data-ui-sheet-handle aria-label="Dismiss handoff pack" onClick={() => dialog.current?.close()}>
+    <button type="button" data-ui-sheet-handle aria-label="Dismiss handoff pack" onClick={event => {
+      const sheet = dialog.current
+      const until = sheet?.getAttribute('data-suppress-handle-click')
+      sheet?.removeAttribute('data-suppress-handle-click')
+      if (event.detail !== 0 && Number(until) > Date.now()) {
+        return
+      }
+      sheet?.close()
+    }}>
       <span aria-hidden="true"/>
     </button>
     <div className="row campaign-pack-header">

@@ -1282,6 +1282,9 @@ async function verifyCampaignJourney(browser, safari) {
     await seedCampaign({
       ...manifest, id: 'synthetic-secondary', slug: 'synthetic-secondary', title: 'SYNTHETIC · Secondary',
     })
+    if (!process.env.KIRZNER_BOTTOM_SHEET_CHECKER && process.env.CI) {
+      throw new Error('KIRZNER_BOTTOM_SHEET_CHECKER must be set in CI so bottom-sheet verification cannot be skipped silently')
+    }
     if (process.env.KIRZNER_BOTTOM_SHEET_CHECKER) {
       const { assertModalBottomSheet } = await import(pathToFileURL(process.env.KIRZNER_BOTTOM_SHEET_CHECKER).href)
       for (const engine of [browser, safari]) {
