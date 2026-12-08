@@ -18,8 +18,9 @@ export function validateQueueSearch(search: Record<string, unknown>): { filter?:
 }
 const summaryLabels = [...filters.slice(1), 'Published 7d']
 
-export function QueueSummary({ counts }: { counts?: number[] }) {
-  return <KpiStrip label="Decision summary" metrics={summaryLabels.map((label, i) => ({ label, value: counts?.[i] }))}/>
+export function QueueSummary({ counts, loading = false }: { counts?: number[]; loading?: boolean }) {
+  return <KpiStrip label={loading ? 'Loading decision summary' : 'Decision summary'}
+    metrics={summaryLabels.map((label, i) => ({ label, value: counts?.[i] }))}/>
 }
 
 export function QueueHeading() {
@@ -90,7 +91,7 @@ export function ExceptionQueue() {
     .filter(action => action.publish_attempt_id && (action.completed_at ?? action.recorded_at) >= cutoff)
 
   return <>
-    <QueueSummary counts={view.loading || view.error ? undefined : [
+    <QueueSummary loading={view.loading} counts={view.loading || view.error ? undefined : [
       drafts.filter(row => row.category === 'Pending Approval').length + proposals.length,
       drafts.filter(row => row.category === 'Verify Live').length,
       drafts.filter(row => row.category === 'Blocked').length,

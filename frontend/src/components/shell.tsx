@@ -109,7 +109,7 @@ export function Shell() {
     <main className="wrap page">
       {isQueue && <QueueHeading/>}
       {childRouteId === '/campaigns' ? <Outlet/> :
-        <WorkspaceProvider pending={isQueue ? <><QueueSummary/><BrandSetupNotice/><QueueLoading workspace/></> : undefined}
+        <WorkspaceProvider pending={isQueue ? <><QueueSummary loading/><BrandSetupNotice/><QueueLoading workspace/></> : undefined}
           unavailable={isQueue ? <QueueSummary/> : undefined}><Outlet/></WorkspaceProvider>}
     </main>
     <footer className="wrap workspace-links">
