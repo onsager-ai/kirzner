@@ -111,7 +111,7 @@ export function ExceptionQueue() {
             {filterButtons}
           </div>
         </header>
-        {shownDrafts.length + shownProposals.length === 0 && <p className="queue-item muted">No matching exceptions.</p>}
+        {shownDrafts.length + shownProposals.length === 0 && <p className="queue-item queue-empty muted">No matching exceptions.</p>}
         {shownDrafts.map(({ destination, category }) => {
           const { item } = destination
           const related = item.article_id ? view.byArticle.get(item.article_id) ?? [] : [destination]

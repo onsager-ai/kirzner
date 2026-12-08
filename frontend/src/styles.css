@@ -187,6 +187,7 @@ details[open]:not(.mobile-fold) > summary { margin-bottom: 6px; }
 .kpi strong { display: block; font-size: 29px; font-weight: 600; line-height: 1.1; letter-spacing: -.04em; margin-block: 5px 2px; }
 .queue-list { padding: 0; }
 .queue-list > .queue-item { margin: 0; padding: 12px 16px; border-top: 1px solid var(--border); }
+.queue-list > .queue-empty { padding-block: 11px; }
 .list-heading { padding: 14px 16px; }
 .list-heading .filters { margin-top: 8px; }
 .queue-filter-placeholder { min-height: var(--control-h-touch); }
