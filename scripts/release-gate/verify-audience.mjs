@@ -81,7 +81,7 @@ export function observeContent(elements, kind) {
         const labelAuthority = labelDelimiter < 0 ? visibleLabel : visibleLabel.slice(0, labelDelimiter);
         if (!hrefMatch || /\s/u.test(rawHref) || rawHref !== rawHref.trim() ||
             /\s|:\/\//u.test(visibleLabel) ||
-            (labelDelimiter >= 0 && visibleLabel.slice(0, labelDelimiter).includes('@'))) continue;
+            labelAuthority.includes('@') || hrefMatch[2].includes('@')) continue;
         const hrefAuthority = hrefMatch[2];
         const hrefTail = hrefMatch[3];
         const labelTail = labelDelimiter < 0 ? '' : visibleLabel.slice(labelDelimiter);
