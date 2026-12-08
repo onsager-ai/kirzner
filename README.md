@@ -1,9 +1,6 @@
 # Kirzner
 
-A lightweight, local-first business workspace for solo founders and small
-AI-native teams. Kirzner helps turn a brief into an evidence-backed opportunity
-and experiment, prepare work for an external agent, review returned materials,
-and record actual actions, outcomes, and adopted learning.
+Kirzner is a local-first workspace for solo founders and small AI-native teams. It keeps business records, approvals, and publishing history together while external agents handle drafting and execution. Prepare manual handoffs, publish approved Bluesky posts and GitHub Releases, and record outcomes. Kirzner binds to `127.0.0.1` by default; read the [self-hosting guide](docs/self-hosting.md) before exposing it beyond your own machine.
 
 Kirzner owns business records and founder decisions. External agents own their
 model loops, tools, credentials, execution permissions, retries, and scheduling.
