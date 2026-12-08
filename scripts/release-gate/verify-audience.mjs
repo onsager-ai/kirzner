@@ -115,7 +115,7 @@ export function observeContent(elements, kind) {
     }, '');
     return text;
   };
-  let text = extract(element);
+  let text = extract(element).trim();
   while (text.endsWith('\n')) text = text.slice(0, -1);
   return { visibleMatches: 1, text };
 }
