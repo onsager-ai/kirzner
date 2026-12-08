@@ -31,6 +31,7 @@ jobs:
       - name: Verify live app gate with synthetic HTTP controls
         run: bash scripts/release-gate/test-live-app.sh
       - run: node --check scripts/verify-credential-vectors.mjs && node --check scripts/verify-browser-prefill.mjs && node --check scripts/release-gate/validate-duhem-evidence.mjs && node --check scripts/release-gate/check-queue-information.mjs && node --check scripts/release-gate/ui27-checker-fixtures.mjs
+      - run: node --check frontend/tests/journey.mjs
       - run: cargo fmt --all -- --check
       - run: node scripts/verify-credential-vectors.mjs
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -79,6 +80,15 @@ jobs:
       - run: printf '%s  kirzner-release.tar.gz\n' "$(cut -d' ' -f1 kirzner-release.tar.gz.sha256)" | sha256sum --check
       - run: tar -xzf kirzner-release.tar.gz
       - run: npm --prefix frontend ci && frontend/node_modules/.bin/playwright-core install --with-deps chromium webkit
+      - name: Verify pinned UI-28 bottom sheet checker
+        run: |
+          pin=6a5f797cee9173cbd4c41b4d1f631a07807852e1
+          checker="$RUNNER_TEMP/bottom-sheet.mjs"
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://raw.githubusercontent.com/onsager-ai/onsager/$pin/checks/ui/bottom-sheet.mjs" --output "$checker"
+          printf '%s  %s\n' d7d3d0ff773aed1fb4a63e1b48acba25f55ecf145d1709f82fd772528437d45c "$checker" | sha256sum --check
+          node --check "$checker"
+          echo "KIRZNER_BOTTOM_SHEET_CHECKER=$checker" >> "$GITHUB_ENV"
       - name: Run browser journey against staged release
         env:
           KIRZNER_TEST_URL: http://127.0.0.1:4317

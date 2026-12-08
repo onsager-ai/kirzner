@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 import { chromium, webkit } from 'playwright-core'
 import { articlePostUrl, withOwnerFixture } from './owner-fixture.mjs'
 
@@ -1195,6 +1196,51 @@ async function verifyDesktopCampaignLayout(browser, origin) {
   }
 }
 
+async function verifyCampaignBottomSheet(browser, origin, campaign, post, assertModalBottomSheet) {
+  for (const [width, height, colorScheme] of [[390, 844, 'light'], [360, 800, 'dark']]) {
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, isMobile: true, colorScheme })
+    page.setDefaultTimeout(12_000)
+    try {
+      const search = new URLSearchParams({ campaign, post, channel: 'xiaohongshu' })
+      await visit(page, `/campaigns?${search}`, 'Campaigns', origin)
+      const opener = page.getByRole('region', { name: '小红书 review', exact: true })
+        .getByRole('button', { name: 'Handoff Pack', exact: true })
+      await opener.waitFor()
+      const sheet = page.locator('dialog.campaign-pack.card')
+      const closeButton = sheet.getByRole('button', { name: 'Close', exact: true })
+      const name = `Campaign handoff pack at ${width}×${height} in ${browser.browserType().name()}`
+      const { metrics } = await assertModalBottomSheet(page, {
+        name,
+        sheet,
+        // Activate the real opener at the scroll position the checker set.
+        open: () => opener.evaluate(button => button.click()),
+      })
+      assert.ok(metrics.internalScrollMax > 24, `${name} must exercise a tall sheet`)
+      assert.equal(await opener.evaluate(button => document.activeElement === button), true)
+
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      for (const dismiss of [
+        () => closeButton.click(),
+        () => page.keyboard.press('Escape'),
+        () => page.touchscreen.tap(width / 2, 12),
+      ]) {
+        await opener.scrollIntoViewIfNeeded()
+        const scrollY = await page.evaluate(() => window.scrollY)
+        await opener.click()
+        await sheet.waitFor()
+        assert.equal(await sheet.evaluate(node => getComputedStyle(node).transitionDuration), '0s')
+        await dismiss()
+        await sheet.waitFor({ state: 'detached' })
+        assert.equal(await page.evaluate(() => window.scrollY), scrollY)
+        assert.equal(await opener.evaluate(button => document.activeElement === button), true)
+      }
+      console.log(`PASS: UI-28 ${name}`)
+    } finally {
+      await page.close()
+    }
+  }
+}
+
 async function verifyCampaignJourney(browser, safari) {
   await withOwnerFixture(async ({ origin, seedCampaign }) => {
     const id = 'synthetic-campaign-id'
@@ -1217,8 +1263,13 @@ async function verifyCampaignJourney(browser, safari) {
       posts: [1, 2].map(seq => ({
         seq, id: `synthetic-post-id-${seq}`, slug: `post-${seq}`, title: `SYNTHETIC · Campaign post ${seq}`,
         target_date: `2026-12-0${seq + 1}`, approval_ref: 'synthetic-owner-approval',
-        channels: seq === 1 ? items.map(item => item.channel === 'x'
-          ? { ...item, copy_text: 'SYNTHETIC · '.repeat(24) } : item) : items,
+        channels: items.map(item => {
+          if (seq === 1 && item.channel === 'x') return { ...item, copy_text: 'SYNTHETIC · '.repeat(24) }
+          if (seq === 2 && item.channel === 'xiaohongshu') {
+            return { ...item, notes: 'SYNTHETIC · Prepare these slides for the review. '.repeat(32).trim() }
+          }
+          return item
+        }),
       })),
     }
     await seedCampaign(manifest)
@@ -1231,6 +1282,12 @@ async function verifyCampaignJourney(browser, safari) {
     await seedCampaign({
       ...manifest, id: 'synthetic-secondary', slug: 'synthetic-secondary', title: 'SYNTHETIC · Secondary',
     })
+    if (process.env.KIRZNER_BOTTOM_SHEET_CHECKER) {
+      const { assertModalBottomSheet } = await import(pathToFileURL(process.env.KIRZNER_BOTTOM_SHEET_CHECKER).href)
+      for (const engine of [browser, safari]) {
+        await verifyCampaignBottomSheet(engine, origin, id, manifest.posts[1].id, assertModalBottomSheet)
+      }
+    }
     await verifyCampaignSelection(browser, origin, id)
     await verifyCampaignSelection(safari, origin, id)
     await verifyDesktopCampaignLayout(browser, origin)

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { diffArrays } from 'diff'
@@ -354,7 +354,10 @@ function CampaignView({ campaign, post, item, view, setPostId, setSelectedChanne
         delivery={<>
           <div className="inline">
             {(item.mode !== 'auto' || (item.status !== 'posted' && browserChannels.has(item.channel))) &&
-              <Button variant="outline" onClick={() => setPackChannel(item.channel)}>Handoff Pack</Button>}
+              <Button variant="outline" onClick={event => {
+                event.currentTarget.focus({ preventScroll: true })
+                setPackChannel(item.channel)
+              }}>Handoff Pack</Button>}
             <Button asChild variant="outline">
               <a href={channels[item.channel].editor} target="_blank" rel="noopener noreferrer">Open {channels[item.channel].name}</a>
             </Button>
@@ -510,6 +513,119 @@ function PostedLink({ item }: { item: CampaignItem }) {
   return url && <a href={url} target="_blank" rel="noopener noreferrer">Open live</a>
 }
 
+function bindMobileHandoffPack(sheet: HTMLDialogElement) {
+  const mobile = matchMedia('(max-width: 560px)')
+  const root = document.documentElement
+  const { body } = document
+  const controller = new AbortController()
+  const { signal } = controller
+  let pageY: number | undefined
+  let backdropPressed = false
+  let drag: { id: number; x: number; y: number; started: number; distance?: number } | undefined
+
+  function unlock() {
+    if (pageY === undefined) return
+    root.classList.remove('campaign-pack-scroll-lock')
+    body.style.removeProperty('--campaign-pack-page-offset')
+    window.scrollTo({ top: pageY, behavior: 'instant' })
+    pageY = undefined
+  }
+
+  function syncLock() {
+    if (!mobile.matches) unlock()
+    else if (pageY === undefined) {
+      pageY = window.scrollY
+      body.style.setProperty('--campaign-pack-page-offset', `${-pageY}px`)
+      root.classList.add('campaign-pack-scroll-lock')
+    }
+  }
+
+  function outside(x: number, y: number) {
+    const { left, right, top, bottom } = sheet.getBoundingClientRect()
+    return x < left || x >= right || y < top || y >= bottom
+  }
+
+  function start(target: EventTarget | null, id: number, x: number, y: number, started: number) {
+    if (!mobile.matches || sheet.scrollTop > 0 || !(target instanceof Element)) return
+    const handle = target.closest('[data-ui-sheet-handle]')
+    const header = target.closest('.campaign-pack-header') && !target.closest('button')
+    if (handle || header) drag = { id, x, y, started }
+  }
+
+  function move(id: number, x: number, y: number) {
+    if (!drag || drag.id !== id) return false
+    const dx = Math.abs(x - drag.x)
+    const dy = y - drag.y
+    if (drag.distance === undefined) {
+      if (Math.max(dx, Math.abs(dy)) < 6) return false
+      if (dx >= dy || sheet.scrollTop > 0) {
+        drag = undefined
+        return false
+      }
+      sheet.setAttribute('data-dragging', '')
+    }
+    drag.distance = Math.max(0, dy)
+    sheet.style.setProperty('--campaign-pack-drag', `${drag.distance}px`)
+    return true
+  }
+
+  function finish(time?: number) {
+    const distance = drag?.distance ?? 0
+    const flick = drag && time !== undefined && distance >= 36 && distance > Math.max(1, time - drag.started) * 0.65
+    drag = undefined
+    sheet.removeAttribute('data-dragging')
+    sheet.style.removeProperty('--campaign-pack-drag')
+    if (time !== undefined && (distance >= Math.min(140, sheet.offsetHeight * 0.4) || flick)) sheet.close()
+  }
+
+  mobile.addEventListener('change', () => {
+    finish()
+    syncLock()
+  }, { signal })
+  sheet.addEventListener('close', unlock, { signal })
+  sheet.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return
+    backdropPressed = event.target === sheet && outside(event.clientX, event.clientY)
+    if (event.pointerType !== 'touch') start(event.target, event.pointerId, event.clientX, event.clientY, event.timeStamp)
+  }, { signal })
+  window.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch' || !move(event.pointerId, event.clientX, event.clientY)) return
+    if (!sheet.hasPointerCapture(event.pointerId)) sheet.setPointerCapture(event.pointerId)
+  }, { signal })
+  window.addEventListener('pointerup', event => {
+    if (event.pointerType !== 'touch' && drag?.id === event.pointerId) finish(event.timeStamp)
+  }, { signal })
+  window.addEventListener('pointercancel', event => {
+    if (event.pointerType !== 'touch' && drag?.id === event.pointerId) finish()
+  }, { signal })
+  sheet.addEventListener('touchstart', event => {
+    if (event.touches.length !== 1) {
+      finish()
+      return
+    }
+    const touch = event.changedTouches[0]
+    start(event.target, touch.identifier, touch.clientX, touch.clientY, event.timeStamp)
+  }, { signal, passive: true })
+  // Let upward swipes scroll normally. Cancel the native pan only after a downward drag starts.
+  sheet.addEventListener('touchmove', event => {
+    const touch = Array.from(event.changedTouches).find(touch => touch.identifier === drag?.id)
+    if (touch && event.cancelable && move(touch.identifier, touch.clientX, touch.clientY)) event.preventDefault()
+  }, { signal, passive: false })
+  sheet.addEventListener('touchend', event => {
+    if (Array.from(event.changedTouches).some(touch => touch.identifier === drag?.id)) finish(event.timeStamp)
+  }, { signal })
+  sheet.addEventListener('touchcancel', () => finish(), { signal })
+  sheet.addEventListener('click', event => {
+    if (mobile.matches && backdropPressed && event.target === sheet && outside(event.clientX, event.clientY)) sheet.close()
+  }, { signal })
+
+  syncLock()
+  return () => {
+    controller.abort()
+    unlock()
+  }
+}
+
 function HandoffPack({ campaign, item, close, action, prefillCommand }: {
   campaign: string; item: CampaignItem; close: () => void; action: ReactNode; prefillCommand?: string
 }) {
@@ -531,8 +647,12 @@ function HandoffPack({ campaign, item, close, action, prefillCommand }: {
   const tags = item.tags.join(' ')
   const link = externalHttpsUrl(item.target_url)
 
-  useEffect(() => {
-    if (dialog.current && !dialog.current.open) dialog.current.showModal()
+  useLayoutEffect(() => {
+    const sheet = dialog.current
+    if (!sheet) return
+    const cleanup = bindMobileHandoffPack(sheet)
+    if (!sheet.open) sheet.showModal()
+    return cleanup
   }, [])
 
   async function copy(text: string, label: string) {
@@ -555,12 +675,12 @@ function HandoffPack({ campaign, item, close, action, prefillCommand }: {
   }
 
   return <dialog ref={dialog} className="campaign-pack card" aria-labelledby="campaign-pack-title" onClose={close}>
-    <div className="row">
+    <button type="button" data-ui-sheet-handle aria-label="Dismiss handoff pack" onClick={() => dialog.current?.close()}>
+      <span aria-hidden="true"/>
+    </button>
+    <div className="row campaign-pack-header">
       <h2 id="campaign-pack-title">{platform.name} Handoff Pack</h2>
-      <Button variant="outline" onClick={event => {
-        if (event.detail > 0) event.currentTarget.blur()
-        dialog.current?.close()
-      }}>Close</Button>
+      <Button variant="outline" onClick={() => dialog.current?.close()}>Close</Button>
     </div>
     {item.notes && <p className="muted">{item.notes}</p>}
     {item.copy_text && <pre>{item.copy_text}</pre>}
