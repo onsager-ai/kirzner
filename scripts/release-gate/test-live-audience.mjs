@@ -138,7 +138,7 @@ try {
   ]);
   assert.equal(incomplete.outputs[7].selectorIndex, 0);
   assert.equal(incomplete.outputs[7].visibleMatches, 2);
-  assert.equal(incomplete.outputs[10].images[1].responseUrl, origin + '/red.png');
+  assert.equal(incomplete.outputs[11].images[1].responseUrl, origin + '/red.png');
   assert.equal(incomplete.outputs.at(-1).selectorIndex, 0);
   assert.equal(incomplete.outputs.at(-1).reason, 'selector-did-not-resolve-to-visible-content');
 
