@@ -40,6 +40,8 @@ try {
       '<div id="empty-between-block-link">Before <a style="display:block" href="https://example.com/abc">example.com/a...</a><span style="display:none"></span>Next</div>' +
       '<div id="empty-inline-anchor"><a href="https://example.com/abc">example.com/a...</a><div style="height:1px"></div>Next</div>' +
       '<div id="absolute-empty-inline-anchor"><a href="https://example.com/abc">example.com/a...</a><div style="position:absolute;width:1px;height:1px"></div> Next</div>' +
+      '<div id="flex-floated-empty-inline-anchor"><a href="https://example.com/abc">example.com/a...</a><div style="display:flex"><div style="float:left;height:1px"></div></div>Next</div>' +
+      '<div id="block-floated-empty-inline-anchor"><a href="https://example.com/abc">example.com/a...</a><div style="float:left;height:1px"></div>Next</div>' +
       '<div id="hidden-empty-inline-anchor"><a href="https://example.com/abc">example.com/a...</a><div style="display:none"></div>Next</div>');
     const rendered = async id => (await page.locator(`#${id}`).evaluateAll(observeContent, 'bluesky')).text;
     assert.equal(await rendered('hidden'), 'Visible');
@@ -62,6 +64,8 @@ try {
     assert.equal(await rendered('empty-between-block-link'), 'Before\nhttps://example.com/abc\nNext');
     assert.equal(await rendered('empty-inline-anchor'), 'https://example.com/abc\nNext');
     assert.equal(await rendered('absolute-empty-inline-anchor'), 'https://example.com/abc Next');
+    assert.equal(await rendered('flex-floated-empty-inline-anchor'), 'https://example.com/abc\nNext');
+    assert.equal(await rendered('block-floated-empty-inline-anchor'), 'https://example.com/abcNext');
     assert.equal(await rendered('hidden-empty-inline-anchor'), 'https://example.com/abcNext');
   } finally {
     await rendererBrowser.close();

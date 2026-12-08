@@ -116,9 +116,11 @@ export function observeContent(elements, kind) {
       const piece = extract(child);
       const isBlock = child.nodeType === Node.ELEMENT_NODE && blockDisplays.has(getComputedStyle(child).display);
       if (!piece) {
-        if (child.nodeType === Node.ELEMENT_NODE && isBlock && isElementVisible(child) && child !== badge &&
-            getComputedStyle(child).position !== 'absolute' && getComputedStyle(child).position !== 'fixed' &&
-            getComputedStyle(child).cssFloat === 'none') {
+        const style = child.nodeType === Node.ELEMENT_NODE ? getComputedStyle(child) : null;
+        const parentDisplay = child.parentElement ? getComputedStyle(child.parentElement).display : '';
+        const inFlow = style?.position !== 'absolute' && style?.position !== 'fixed' &&
+          (style?.cssFloat === 'none' || ['flex', 'inline-flex', 'grid', 'inline-grid'].includes(parentDisplay));
+        if (child.nodeType === Node.ELEMENT_NODE && isBlock && isElementVisible(child) && child !== badge && inFlow) {
           prevWasBlock = true;
         }
         continue;
