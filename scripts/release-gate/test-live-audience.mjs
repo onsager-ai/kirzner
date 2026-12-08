@@ -40,6 +40,7 @@ try {
       '<div id="scheme-stripped-wrong-path"><a href="https://example.com/Case">example.com/case</a></div>' +
       '<div id="scheme-stripped-wrong-suffix"><a href="https://example.com/Case?x=1#part">example.com/Case?x=2#part</a></div>' +
       '<div id="scheme-stripped-port-scheme"><a href="http://example.com/a">example.com:443/a</a></div>' +
+      '<div id="scheme-stripped-empty-userinfo-ellipsis"><a href="https://@example.com/abc">example.com/a...</a></div>' +
       '<div id="scheme-stripped-empty-fragment"><a href="https://example.com/a">example.com/a#</a></div>' +
       '<div id="scheme-stripped-user-label"><a href="https://example.com/a">user@example.com/a</a></div>' +
       '<div id="scheme-stripped-empty-user-label"><a href="https://example.com">@example.com</a></div>' +
@@ -88,6 +89,9 @@ try {
     }
     assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /https:\/\/example\.com:443\/a/u);
     assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /http:\/\/example\.com:443\/a/u);
+    assert.doesNotMatch(await rendered('scheme-stripped-port-scheme'), /http:\/\/example\.com\/a/u);
+    assert.match(await rendered('scheme-stripped-port-scheme'), /example\.com:443\/a/u);
+    assert.equal(await rendered('scheme-stripped-empty-userinfo-ellipsis'), 'example.com/a...');
     assert.equal(await rendered('scheme-stripped-label'), 'Read more');
     assert.equal(await rendered('plain-link'), 'github.com/onsager-ai/k... https://github.com/onsager-ai/kirzner/releases/tag/kirzner-v0.1.0');
     assert.equal(await rendered('block-link'), 'Read\nhttps://example.com/abc');

@@ -74,15 +74,16 @@ export function observeContent(elements, kind) {
       const rawHref = anchor.getAttribute('href');
       const url = new URL(rawHref, anchor.baseURI);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+      const hrefMatch = /^(https?:\/\/)([^/?#]*)([\s\S]*)$/iu.exec(rawHref);
+      const visibleLabel = label.trim();
+      const labelDelimiter = visibleLabel.search(/[/?#]/u);
+      const hrefAuthority = hrefMatch?.[2];
+      const labelAuthority = labelDelimiter < 0 ? visibleLabel : visibleLabel.slice(0, labelDelimiter);
+      if (hrefAuthority?.includes('@') || labelAuthority.includes('@')) continue;
       if (!ellipsized) {
-        const hrefMatch = /^(https?:\/\/)([^/?#]*)([\s\S]*)$/iu.exec(rawHref);
-        const visibleLabel = label.trim();
-        const labelDelimiter = visibleLabel.search(/[/?#]/u);
-        const labelAuthority = labelDelimiter < 0 ? visibleLabel : visibleLabel.slice(0, labelDelimiter);
         if (!hrefMatch || /\s/u.test(rawHref) || rawHref !== rawHref.trim() ||
             /\s|:\/\//u.test(visibleLabel) ||
-            labelAuthority.includes('@') || hrefMatch[2].includes('@')) continue;
-        const hrefAuthority = hrefMatch[2];
+            !hrefAuthority) continue;
         const hrefTail = hrefMatch[3];
         const labelTail = labelDelimiter < 0 ? '' : visibleLabel.slice(labelDelimiter);
         let displayUrl;
