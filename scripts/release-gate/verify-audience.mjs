@@ -20,57 +20,103 @@ export function textDigest(text) {
 }
 
 export function observeContent(elements, kind) {
-  const visible = elements.filter(element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) &&
+  const visible = elements.filter(element => element.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true }) &&
     element.getClientRects().length > 0);
   if (visible.length !== 1) return { visibleMatches: visible.length, text: null };
   const element = visible[0];
-  let text = element.innerText;
-  if (kind === 'bluesky') {
-    for (const badge of element.querySelectorAll('span[aria-label]')) {
-      const match = /^Post (\d+) of (\d+)$/.exec(badge.getAttribute('aria-label'));
-      if (!match || badge.innerText.trim() !== `${match[1]}/${match[2]}` || badge.closest('p')) continue;
-      const suffix = `${match[1]}/${match[2]}`;
-      if (text !== suffix && !text.endsWith(`\n${suffix}`)) continue;
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-      let afterBadge = false;
-      let trailingText = '';
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        if (badge.contains(node)) { afterBadge = true; continue; }
-        if (!afterBadge) continue;
-        const parent = node.parentElement;
-        if (parent?.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) && node.getClientRects().length) {
-          trailingText += node.textContent;
-        }
-      }
-      if (trailingText.trim()) continue;
-      text = text === suffix ? '' : text.slice(0, -suffix.length).replace(/\n$/u, '');
-      break;
+  if (kind !== 'bluesky') return { visibleMatches: 1, text: element.innerText };
+
+  const isElementVisible = el => {
+    const style = getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse' &&
+      el.getClientRects().length > 0;
+  };
+  const hasHiddenAncestor = node => {
+    for (let parent = node; parent && parent !== element; parent = parent.parentElement) {
+      if (!isElementVisible(parent)) return true;
     }
-    for (const anchor of element.querySelectorAll('a[href]')) {
-      const label = anchor.innerText.trim();
-      if (!/(?:\.\.\.|…)$/u.test(label)) continue;
-      try {
-        const destination = new URL(anchor.href);
-        if (!['http:', 'https:'].includes(destination.protocol) || destination.username || destination.password) continue;
-        const visibleLabel = label.replace(/(?:\.\.\.|…)$/u, '');
-        const scheme = /^(https?):\/\//iu.exec(visibleLabel)?.[1]?.toLowerCase();
-        if (scheme && destination.protocol !== `${scheme}:`) continue;
-        const prefix = scheme ? visibleLabel.slice(visibleLabel.indexOf('://') + 3) : visibleLabel.replace(/^https?:\/\//iu, '');
-        const slash = prefix.search(/[/?#]/u);
-        const prefixHost = slash < 0 ? prefix : prefix.slice(0, slash);
-        const prefixPath = slash < 0 ? '' : prefix.slice(slash);
-        const target = `${destination.host}${destination.pathname}${destination.search}${destination.hash}`;
-        if (prefixHost && destination.host.toLowerCase().startsWith(prefixHost.toLowerCase()) &&
-            target.slice(destination.host.length).startsWith(prefixPath)) {
-          const start = text.indexOf(label);
-          if (start >= 0) text = text.slice(0, start) + destination.href + text.slice(start + label.length);
-        }
-      } catch {
-        // Keep invalid destinations' visible labels.
+    return false;
+  };
+  let badge = null;
+  for (const candidate of element.querySelectorAll('span[aria-label]')) {
+    const match = /^Post (\d+) of (\d+)$/.exec(candidate.getAttribute('aria-label'));
+    if (!match || !isElementVisible(candidate) || hasHiddenAncestor(candidate) ||
+        candidate.innerText.trim() !== `${match[1]}/${match[2]}`) continue;
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let trailing = false;
+    while (walker.nextNode()) {
+      const textNode = walker.currentNode;
+      if (candidate.contains(textNode) || !(candidate.compareDocumentPosition(textNode) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      const parent = textNode.parentElement;
+      if (!parent || hasHiddenAncestor(parent) || !isElementVisible(parent)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(textNode);
+      if (range.getClientRects().length && textNode.nodeValue.trim()) { trailing = true; break; }
+    }
+    if (!trailing) { badge = candidate; break; }
+  }
+
+  const expandedLinks = new Map();
+  for (const anchor of element.querySelectorAll('a[href]')) {
+    if (!isElementVisible(anchor) || hasHiddenAncestor(anchor)) continue;
+    const label = anchor.innerText.trim();
+    if (!/(?:\.\.\.|…)$/u.test(label)) continue;
+    try {
+      const url = new URL(anchor.getAttribute('href'), anchor.baseURI);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+      const visiblePrefix = label.endsWith('...') ? label.slice(0, -3) : label.slice(0, -1);
+      if (!visiblePrefix) continue;
+      const scheme = /^(https?):\/\//iu.exec(visiblePrefix)?.[1]?.toLowerCase();
+      if (scheme && url.protocol !== `${scheme}:`) continue;
+      const rest = scheme ? visiblePrefix.slice(visiblePrefix.indexOf('://') + 3) : visiblePrefix;
+      const delimiter = rest.search(/[/?#]/u);
+      const hostPrefix = delimiter < 0 ? rest : rest.slice(0, delimiter);
+      const visiblePath = delimiter < 0 ? '' : rest.slice(delimiter);
+      if (!hostPrefix) continue;
+      if (delimiter < 0) {
+        if (!url.host.toLowerCase().startsWith(hostPrefix.toLowerCase())) continue;
+      } else {
+        if (url.host.toLowerCase() !== hostPrefix.toLowerCase()) continue;
+        const pathAndSuffix = `${url.pathname}${url.search}${url.hash}`;
+        if (!pathAndSuffix.startsWith(visiblePath)) continue;
       }
+      expandedLinks.set(anchor, url.href);
+    } catch {
+      // Keep invalid destinations' visible labels.
     }
   }
+  if (!badge && expandedLinks.size === 0) return { visibleMatches: 1, text: element.innerText };
+
+  const blockTags = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DIV', 'DL', 'FIELDSET', 'FIGCAPTION',
+    'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV',
+    'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'UL']);
+  const containsReplacement = node => node === badge || expandedLinks.has(node) ||
+    [...(node.childNodes ?? [])].some(containsReplacement);
+  const extract = node => {
+    if (node === badge) return '';
+    if (expandedLinks.has(node)) return expandedLinks.get(node);
+    if (node.nodeType === Node.TEXT_NODE) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length ? node.nodeValue : '';
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || !isElementVisible(node)) return '';
+    if (node.tagName === 'BR') return '\n';
+    if (!containsReplacement(node)) return node.innerText;
+    const children = [...node.childNodes];
+    const parts = children.map(extract);
+    const text = parts.reduce((value, part, index) => {
+      if (!part) return value;
+      const child = children[index];
+      const previous = children[index - 1];
+      const block = child.nodeType === Node.ELEMENT_NODE && blockTags.has(child.tagName);
+      const previousBlock = previous?.nodeType === Node.ELEMENT_NODE && blockTags.has(previous.tagName);
+      return value + (value && (block || previousBlock) && !value.endsWith('\n') ? '\n' : '') + part;
+    }, '');
+    return text;
+  };
+  let text = extract(element);
+  while (text.endsWith('\n')) text = text.slice(0, -1);
   return { visibleMatches: 1, text };
 }
 
@@ -265,7 +311,7 @@ async function observe(browser, output) {
     const contentSha256 = [];
     if (output.kind !== 'share-image') {
       for (const [selectorIndex, expected] of output.content.entries()) {
-        const content = page.locator(expected.selector);
+        const content = page.locator(expected.selector).filter({ visible: true });
         try {
           await content.first().waitFor({ state: 'visible' });
           const observation = await content.evaluateAll(observeContent, output.kind);

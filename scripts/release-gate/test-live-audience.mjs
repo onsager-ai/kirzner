@@ -23,12 +23,24 @@ try {
     await page.setContent('<div id="hidden">Visible <span style="display:none">secret</span><span aria-label="Post 1 of 4" style="display:block">1/4</span></div>' +
       '<div id="trailing">Approved body<span aria-label="Post 1 of 4" style="display:block">1/4</span></div>' +
       '<div id="embedded"><p>Body <span aria-label="Post 1 of 4">1/4</span> continues</p></div>' +
+      '<div id="trailing-space">Approved body<span aria-label="Post 1 of 4" style="display:block">1/4</span> </div>' +
+      '<div id="hidden-badge">Body <span aria-label="Post 1 of 4" style="display:none">1/4</span><br>1/4</div>' +
+      '<div id="hidden-link">https://example.com/abc <a href="https://example.com/abc" style="display:none">https://example.com/a...</a></div>' +
+      '<div id="exact-link">https://example.com/abc <a href="https://example.com/abc">https://example.com/a...</a></div>' +
+      '<div id="spoof"><a href="https://example.com.evil/abc">example.com/a...</a></div>' +
+      '<div id="opacity" style="opacity:0">Still visible to Playwright</div>' +
       '<div id="scheme">Link <a href="https://example.com/abc">http://example.com/a...</a></div>' +
       '<div id="wrong">Link <a href="https://example.com/other">https://example.com/a...</a></div>' +
       '<div id="valid">Link <a href="https://example.com/abc">example.com/a...</a></div>');
     const rendered = async id => (await page.locator(`#${id}`).evaluateAll(observeContent, 'bluesky')).text;
     assert.equal(await rendered('hidden'), 'Visible');
     assert.equal(await rendered('trailing'), 'Approved body');
+    assert.equal(await rendered('trailing-space'), 'Approved body');
+    assert.equal(await rendered('hidden-badge'), 'Body 1/4');
+    assert.equal(await rendered('hidden-link'), 'https://example.com/abc');
+    assert.equal(await rendered('exact-link'), 'https://example.com/abc\nhttps://example.com/abc');
+    assert.equal(await rendered('spoof'), 'example.com/a...');
+    assert.equal(await rendered('opacity'), 'Still visible to Playwright');
     assert.equal(await rendered('embedded'), 'Body 1/4 continues');
     assert.equal(await rendered('scheme'), 'Link http://example.com/a...');
     assert.equal(await rendered('wrong'), 'Link https://example.com/a...');
@@ -72,7 +84,8 @@ try {
         'setTimeout(() => { if (target.getBoundingClientRect().top < innerHeight && ' +
         'target.getBoundingClientRect().bottom > 0) target.src = target.dataset.src; }, 150);' +
         '}); document.querySelectorAll("img").forEach(img => observer.observe(img));</script>';
-      const heading = '<h1>' + text + '</h1>' + (url === '/ambiguous' ? '<h1>Other text</h1>' : '');
+      const heading = (url === '/hidden-first' ? '<h1 style="display:none">Other text</h1>' : '') +
+        '<h1>' + text + '</h1>' + (url === '/ambiguous' ? '<h1>Other text</h1>' : '');
       response.writeHead(200, { 'content-type': 'text/html' }).end(
         '<title>' + text + '</title><main>' + heading + (url === '/lazy' ? lazy : image) + '</main>');
     }
@@ -99,7 +112,7 @@ try {
   const standalone = (id, url) => ({ id, kind: 'share-image', url: origin + '/' + url + '.png',
     images: [{ width: 2, height: 3, pixelsSha256: redDigest }] });
   const plan = { edition: 'test edition', revision: 'a'.repeat(40), outputs: [
-    ...['correct', 'stale', 'broken', 'wrong', 'redirect', 'requires-login', 'private', 'ambiguous', 'redirected-image'].map(copy),
+    ...['correct', 'stale', 'broken', 'wrong', 'redirect', 'requires-login', 'private', 'ambiguous', 'redirected-image', 'hidden-first'].map(copy),
     { ...copy('pending'), url: undefined, kind: 'wechat' },
     { ...copy('lazy'), images: [
       { ...copy('lazy').images[0], url: origin + '/red.png#first' },
@@ -120,7 +133,7 @@ try {
   const incomplete = JSON.parse(await readFile(receipt, 'utf8'));
   assert.deepEqual(incomplete.outputs.map(({ status }) => status), [
     'verified', 'stale-content', 'image-load-failed', 'image-mismatch', 'redirected', 'login-required',
-    'inaccessible', 'content-unobservable', 'verified', 'pending', 'verified', 'verified', 'image-mismatch', 'verified',
+    'inaccessible', 'content-unobservable', 'verified', 'verified', 'pending', 'verified', 'verified', 'image-mismatch', 'verified',
     'content-unobservable',
   ]);
   assert.equal(incomplete.outputs[7].selectorIndex, 0);
