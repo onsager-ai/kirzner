@@ -4,14 +4,15 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 const [verdictPath, bundleDir, outputDir, exitCodeText] = process.argv.slice(2)
 assert.ok(verdictPath && bundleDir && outputDir, 'usage: validate-duhem-evidence.mjs verdict.json exported-bundle output-dir [exit-code]')
-const expected = ['mobile-360-light', 'mobile-360-dark', 'mobile-390-light', 'mobile-390-dark']
+const screenshotChecks = ['mobile-360-light', 'mobile-360-dark', 'mobile-390-light', 'mobile-390-dark']
+const expected = [...screenshotChecks, 'queue-information-390']
 const verdict = JSON.parse(await readFile(verdictPath, 'utf8'))
 assert.equal(Number(exitCodeText ?? 0), 0, 'Duhem failed')
 assert.equal(verdict.schema_version, '2'); assert.equal(verdict.verdict, 'pass')
 assert.match(verdict.run_id ?? '', /^[0-9A-HJKMNP-TV-Z]{26}$/)
-assert.equal(verdict.totals?.total, 4); assert.equal(verdict.totals?.passed, 4)
+assert.equal(verdict.totals?.total, expected.length); assert.equal(verdict.totals?.passed, expected.length)
 assert.equal(verdict.totals?.failed, 0); assert.equal(verdict.totals?.inconclusive, 0)
-for (const k of ['authored', 'selected', 'executed']) assert.equal(verdict.claim_scope?.checks?.[k], 4)
+for (const k of ['authored', 'selected', 'executed']) assert.equal(verdict.claim_scope?.checks?.[k], expected.length)
 const events = (await readFile(path.join(bundleDir, 'events.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line))
 const finished = new Set(), screenshots = new Map()
 let previousSeq = -1
@@ -39,7 +40,7 @@ for (const e of events) {
 assert.equal(active, undefined); assert.deepEqual([...finished].sort(), [...expected].sort())
 const screenshotDir = path.join(outputDir, 'screenshots')
 await mkdir(screenshotDir, { recursive: true })
-for (const id of expected) {
+for (const id of screenshotChecks) {
   const hash = screenshots.get(id); assert.match(hash ?? '', /^[a-f0-9]{64}$/)
   const file = path.join(bundleDir, 'artifacts', hash), info = await stat(file)
   assert.ok(info.isFile() && info.size > 0, `${id}: missing screenshot`)
@@ -48,5 +49,5 @@ for (const id of expected) {
   assert.ok(bytes.length > 24 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')), `${id}: screenshot is not PNG`)
   await writeFile(path.join(screenshotDir, `${id}.png`), bytes)
 }
-await writeFile(path.join(outputDir, 'validation.json'), JSON.stringify({ run_id: verdict.run_id, verdict: 'pass', checks: expected, screenshot_count: screenshots.size }, null, 2) + '\n')
-console.log(`PASS ${expected.length}/4 checks; screenshots=${screenshots.size}`)
+await writeFile(path.join(outputDir, 'validation.json'), JSON.stringify({ run_id: verdict.run_id, verdict: 'pass', checks: expected, screenshot_count: screenshotChecks.length }, null, 2) + '\n')
+console.log(`PASS ${expected.length} checks; screenshots=${screenshotChecks.length}`)

@@ -172,7 +172,7 @@ criteria:
                 with: { window: { from_step: credentials, duration: 3s } }
         assertions: *assertions
   - id: mobile-390-light
-    description: Kirzner routes render at 390×844 in light mode and the publishing queue adds information in each block.
+    description: Kirzner routes render at 390×844 in light mode.
     checks:
       - id: mobile-390-light
         steps:
@@ -243,14 +243,7 @@ criteria:
               - id: credentials_console
                 uses: ui/observe-console
                 with: { window: { from_step: credentials, duration: 3s } }
-          - id: queue_information
-            uses: cli/invoke
-            with:
-              command: [node, scripts/release-gate/check-queue-information.mjs, '$inputs.url_390_light', light, '$inputs.block_checker', '$inputs.browser_sidecar']
-              timeout: 30s
-            outputs: { status: exit_code, evidence: stdout }
         assertions: &assert390
-          - $steps.queue_information.outputs.status == 0
           - $steps.viewport.outputs.viewport.width == 390
           - $steps.viewport.outputs.viewport.height == 844
           - $steps.home_width.outputs.value <= $steps.home_client.outputs.value
@@ -270,7 +263,7 @@ criteria:
           - $steps.credentials_console.outputs.console_error_count == 0
           - $steps.credentials_console.outputs.page_error_count == 0
   - id: mobile-390-dark
-    description: Kirzner routes render at 390×844 in dark mode and the publishing queue adds information in each block.
+    description: Kirzner routes render at 390×844 in dark mode.
     checks:
       - id: mobile-390-dark
         steps:
@@ -341,10 +334,17 @@ criteria:
               - id: credentials_console
                 uses: ui/observe-console
                 with: { window: { from_step: credentials, duration: 3s } }
+        assertions: *assert390
+  - id: publishing-queue-information
+    description: The publishing queue shows an empty state in one compact row and each decision-summary metric once.
+    checks:
+      - id: queue-information-390
+        steps:
           - id: queue_information
             uses: cli/invoke
             with:
-              command: [node, scripts/release-gate/check-queue-information.mjs, '$inputs.url_390_dark', dark, '$inputs.block_checker', '$inputs.browser_sidecar']
-              timeout: 30s
+              command: [node, scripts/release-gate/check-queue-information.mjs, '$inputs.url_390_light', '$inputs.url_390_dark', '$inputs.block_checker', '$inputs.browser_sidecar']
+              timeout: 45s
             outputs: { status: exit_code, evidence: stdout }
-        assertions: *assert390
+        assertions:
+          - $steps.queue_information.outputs.status == 0

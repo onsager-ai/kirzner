@@ -1,11 +1,11 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const [origin, colorScheme, checker, sidecar] = process.argv.slice(2)
+const [lightOrigin, darkOrigin, checker, sidecar] = process.argv.slice(2)
 const { chromium } = await import(pathToFileURL(join(sidecar, 'node_modules/playwright/index.mjs')).href)
 const { runBlockInformation } = await import(pathToFileURL(checker).href)
 
-await runBlockInformation(chromium, [{
+await runBlockInformation(chromium, [[lightOrigin, 'light'], [darkOrigin, 'dark']].map(([origin, colorScheme]) => ({
   url: new URL('/', origin).href,
   ready: 'dl[aria-label="Decision summary"]',
   viewport: { width: 390, height: 844 },
@@ -20,4 +20,4 @@ await runBlockInformation(chromium, [{
     selector: `main .kpi:has(> dt:text-is("${label}"))`,
     required: true,
   })),
-}])
+})))
