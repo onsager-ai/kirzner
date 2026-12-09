@@ -1,9 +1,6 @@
-use super::{Data, X, response_json, send, valid_id};
-use crate::credentials::{
-    Actor, Error, Payload, Store, TargetAction, crypto, providers::check_status,
-};
+use super::{Data, X, response_json, send, valid_id, write_json};
+use crate::credentials::{Actor, Error, Payload, Store, TargetAction, crypto};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -190,25 +187,12 @@ impl X {
     }
 
     async fn create_post(&self, token: &str, body: serde_json::Value) -> Result<String, Error> {
-        let response = self
+        let request = self
             .client
             .post(self.url("2/tweets"))
             .bearer_auth(token)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| Error::XPublishUnknown)?;
-        let status = response.status();
-        if status.is_server_error()
-            || status.is_redirection()
-            || status == StatusCode::REQUEST_TIMEOUT
-        {
-            return Err(Error::XPublishUnknown);
-        }
-        check_status(status)?;
-        let Data { data: Id { id } }: Data<Id> = response_json(response, 64 * 1024)
-            .await
-            .map_err(|_| Error::XPublishUnknown)?;
+            .json(&body);
+        let Data { data: Id { id } }: Data<Id> = write_json(request).await?;
         if !valid_id(&id) {
             return Err(Error::XPublishUnknown);
         }
