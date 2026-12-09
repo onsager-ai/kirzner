@@ -42,6 +42,7 @@ pub(super) struct ChannelInput {
     pub status: String,
     #[serde(default)]
     pub copy_text: String,
+    pub long_post: Option<bool>,
     #[serde(default)]
     pub tags: Vec<String>,
     pub target_url: Option<String>,
@@ -131,6 +132,9 @@ impl ChannelInput {
                 "Unknown campaign channel: {}",
                 self.channel
             )));
+        }
+        if self.long_post.is_some() && self.channel != "x" {
+            return Err(Error::invalid("long_post is only supported for X"));
         }
         let allowed = match (self.channel.as_str(), self.mode.as_str()) {
             (channel, "prefill") => {

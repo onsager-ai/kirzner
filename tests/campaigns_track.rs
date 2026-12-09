@@ -974,7 +974,10 @@ async fn migration_0007_preserves_channel_items_and_friction() {
             .is_err()
     );
     sqlx::query(
-        "INSERT INTO campaign_channel_items VALUES
+        "INSERT INTO campaign_channel_items
+            (campaign_id, post_id, channel, id, lang, mode, status, copy_text, tags_json,
+             target_url, alt_text, assets_json, posted_url, posted_at, owner_steps, pack_steps, notes)
+         VALUES
             ('old', 'post', 'juejin', 'prefill-item', 'ZH', 'prefill', 'approved',
                 'Synthetic copy', '[]', NULL, '', '[]', NULL, NULL, 0, 2, '')",
     )

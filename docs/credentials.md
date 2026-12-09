@@ -486,13 +486,18 @@ ID before saving an encrypted member credential. The response is
 encrypted version replacement when it expires or has five minutes or less
 remaining.
 
+New X authorizations request the `media` scope for media uploads.
+
 Prepare a JSON document with ordered `posts` and an optional
 `reply_to_tweet_id` for the first post. Each post has `text` and optional
 `images`, each with a `path` relative to the document and a non-empty
 `alt` of up to 1,000 characters. A post may attach up to four PNG, JPEG,
-or WebP images of up to 5 MiB each. The CLI uses conservative X text weighting
-for its 280-character check, without credit for shortened URLs or
-multi-code-point emoji.
+or WebP images of up to 5 MiB each. The default limit is 280 weighted
+characters per post. With an eligible X Premium account, set `"long_post": true`
+at the top level of the publication JSON to allow up to 25,000 weighted
+characters per post. Kirzner uses conservative weighting without credit for
+shortened URLs or multi-code-point emoji. X checks account eligibility when
+the post is submitted.
 
 ```sh
 kirzner publish x --credential <member-id> --post publication.json
@@ -501,8 +506,9 @@ kirzner publish x --credential <member-id> --post publication.json \
 ```
 
 The first command prints the approval hash. The second checks the credential,
-text, ordered image bytes and alt text, and initial reply parent before making
-any X request. The command returns confirmed post IDs and the approval hash.
+text, ordered image bytes and alt text, initial reply parent, and Premium
+opt-in before making any X request. The command returns confirmed post IDs
+and the approval hash.
 Each subsequent post replies to the previous confirmed ID. Check X after an
 unknown result before trying again. If a thread stops after publishing some
 posts, use the last confirmed post as the parent for a separately reviewed
@@ -519,7 +525,11 @@ kirzner publish x --campaign <slug> --post <post-slug> \
 
 Kirzner selects the only active X member credential. Pass `--credential <id>`
 to choose an account when there are several. The staged copy becomes one X
-post with its images in manifest order. Each image needs alt text. Supply
+post with its images in manifest order. Set `"long_post": true` on the X channel
+in the manifest to opt in to the Premium limit in campaign review, preflight,
+and publishing. An upsert that omits the field keeps the staged setting. Set
+`"long_post": false` to return to the standard limit. Changing the setting
+requires a new approval hash. Each image needs alt text. Supply
 `--reply-to <tweet-id>` on both commands to publish as a reply. Drafts and
 holds require `--allow-draft` and `--allow-held`, respectively, on both
 commands.

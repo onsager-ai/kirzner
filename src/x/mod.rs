@@ -2,6 +2,7 @@
 mod publish;
 
 pub use publish::{Image, Post, Publication, PublishError, Receipt, approval_hash};
+pub(crate) use publish::{text_limit, weighted_text_length};
 
 use crate::{
     campaign::{bounded_body, provider_client},
@@ -19,7 +20,7 @@ use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
 pub const REDIRECT_PATH: &str = "/api/credentials/oauth/x/callback";
-const SCOPE: &str = "tweet.read tweet.write users.read media.write offline.access";
+const SCOPE: &str = "tweet.read tweet.write users.read media offline.access";
 pub(crate) const REFRESH_BUFFER: Duration = Duration::minutes(5);
 
 #[derive(Clone)]

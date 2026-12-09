@@ -19,6 +19,7 @@ export type CampaignItem = {
   mode: 'auto' | 'prefill' | 'pack' | 'manual_only'
   status: 'draft' | 'approved' | 'posted' | 'failed'
   copy_text: string
+  long_post: boolean
   previous_copy_text: string | null
   approved_copy_text: string | null
   draft_version: number

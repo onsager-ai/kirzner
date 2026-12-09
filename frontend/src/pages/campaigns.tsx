@@ -51,8 +51,19 @@ const tones = { approved: 'good', draft: undefined, failed: 'error', posted: 'go
 const browserChannels = new Set<CampaignChannel>(['zhihu', 'juejin', 'xiaohongshu', 'wechat_oa'])
 const invalidLiveUrl = 'Campaign links must be HTTPS URLs without credentials'
 const holdReasons = ['Timing', 'Wording', 'Waiting on launch', 'Platform gate']
-const revisionChips = ['Trim under 280 chars', 'Less hype', 'Add release link']
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
+
+// Match the conservative Unicode weighting used by the X publisher.
+function xWeightedLength(text: string) {
+  let length = 0
+  for (const char of text) {
+    const point = char.codePointAt(0)!
+    const single = point <= 0x10ff || (point >= 0x2000 && point <= 0x200d)
+      || (point >= 0x2010 && point <= 0x201f) || (point >= 0x2032 && point <= 0x2037)
+    length += single ? 1 : 2
+  }
+  return length
+}
 
 type ReviewAction = { action: 'clear-hold' }
   | { action: 'approve'; body: { draft_version: number } }
@@ -397,16 +408,21 @@ function ChannelReview({ campaign, item, review, pending, error, delivery, chann
   const [panel, setPanel] = useState<'hold' | 'revision'>()
   const [chips, setChips] = useState<string[]>([])
   const [note, setNote] = useState('')
-  const count = Array.from(item.copy_text).length
-  const limit = item.channel === 'bluesky' ? 300 : item.channel === 'x' ? 280 : undefined
+  const isX = item.channel === 'x'
+  const longPost = isX && item.long_post
+  const count = isX ? xWeightedLength(item.copy_text) : Array.from(item.copy_text).length
+  const limit = isX ? (longPost ? 25_000 : 280) : item.channel === 'bluesky' ? 300 : undefined
+  const unit = isX ? 'weighted characters' : 'characters'
   const over = limit !== undefined && count > limit
+  const revisionChips = ['Less hype', 'Add release link']
+  if (limit !== undefined) revisionChips.unshift(`Trim to ${limit.toLocaleString()} ${unit}`)
   const posted = item.status === 'posted'
   const approved = item.status === 'approved'
   const held = Boolean(item.hold_reason)
   const revisionLength = Array.from([...chips, note.trim()].filter(Boolean).join(' · ')).length
   const approveHelp = pending ? 'Saving your review…'
     : held ? 'Clear the hold to enable Approve.'
-    : over ? 'Shorten copy to the channel limit (280 chars for X, 300 for Bluesky) to enable Approve.'
+    : over ? `Shorten copy to ${limit.toLocaleString()} ${unit} to enable Approve.`
     : approved ? 'Already approved — switch to another channel tab or click Ask for revision to change it.'
     : undefined
   const revisionHelp = pending ? 'Sending revision request…'
@@ -432,7 +448,7 @@ function ChannelReview({ campaign, item, review, pending, error, delivery, chann
           </MobileFold>
         </div>
       </div>
-      <div className="row"><p className="muted">{modes[item.mode]}</p>
+      <div className="row"><p className="muted">{modes[item.mode]}{longPost && ' · X Premium long post'}</p>
         <div aria-live="polite"><ReviewBadge item={item}/></div>
       </div>
     </header>
@@ -443,7 +459,7 @@ function ChannelReview({ campaign, item, review, pending, error, delivery, chann
     <div className="row">
       <h3 id="campaign-draft">Agent draft{item.draft_version > 1 ? ` · v${item.draft_version}` : ''}</h3>
       <div className="inline campaign-count muted">
-        {limit !== undefined ? `${count} / ${limit}` : `${count} characters`}
+        {limit !== undefined ? `${count.toLocaleString()} / ${limit.toLocaleString()}${isX ? ` ${unit}` : ''}` : `${count} characters`}
         {over && <span className="badge" data-tone="warning">Over limit</span>}
       </div>
     </div>

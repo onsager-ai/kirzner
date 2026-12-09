@@ -1264,7 +1264,7 @@ async function verifyCampaignJourney(browser, safari) {
         seq, id: `synthetic-post-id-${seq}`, slug: `post-${seq}`, title: `SYNTHETIC · Campaign post ${seq}`,
         target_date: `2026-12-0${seq + 1}`, approval_ref: 'synthetic-owner-approval',
         channels: items.map(item => {
-          if (seq === 1 && item.channel === 'x') return { ...item, copy_text: 'SYNTHETIC · '.repeat(24) }
+          if (seq === 1 && item.channel === 'x') return { ...item, copy_text: '界'.repeat(141) }
           if (seq === 2 && item.channel === 'xiaohongshu') {
             return { ...item, notes: 'SYNTHETIC · Prepare these slides for the review. '.repeat(32).trim() }
           }
@@ -1281,6 +1281,10 @@ async function verifyCampaignJourney(browser, safari) {
     }, { upsert: true })
     await seedCampaign({
       ...manifest, id: 'synthetic-secondary', slug: 'synthetic-secondary', title: 'SYNTHETIC · Secondary',
+      posts: manifest.posts.map(post => post.seq === 1 ? {
+        ...post, channels: post.channels.map(item => item.channel === 'x'
+          ? { ...item, long_post: true, status: 'draft' } : item),
+      } : post),
     })
     if (!process.env.KIRZNER_BOTTOM_SHEET_CHECKER && process.env.CI) {
       throw new Error('KIRZNER_BOTTOM_SHEET_CHECKER must be set in CI so bottom-sheet verification cannot be skipped silently')
@@ -1412,7 +1416,8 @@ async function verifyCampaignJourney(browser, safari) {
         await bluesky.getByText('No changes since the saved copy.', { exact: true }).waitFor()
 
         const overLimit = await selectCampaignChannel(page, width, 'x', 'X')
-        await overLimit.getByText('Shorten copy to the channel limit (280 chars for X, 300 for Bluesky) to enable Approve.', { exact: true }).waitFor()
+        await overLimit.getByText('282 / 280 weighted characters', { exact: true }).waitFor()
+        await overLimit.getByText('Shorten copy to 280 weighted characters to enable Approve.', { exact: true }).waitFor()
         assert.equal(await overLimit.getByRole('button', { name: 'Approve', exact: true }).isDisabled(), true)
 
         await selectCampaignPost(page, width, 'post-2')
@@ -1607,6 +1612,20 @@ async function verifyCampaignJourney(browser, safari) {
       await xhs.getByText('Approved', { exact: true }).waitFor()
       await post.getByText(/0 owner steps$/).waitFor()
       assert.equal((await detail()).posts[0].channels.at(-1).status, 'approved')
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 })
+        await visit(page, '/campaigns?campaign=synthetic-secondary&channel=x', 'Campaigns', origin)
+        const premium = page.getByRole('region', { name: 'X review', exact: true })
+        await premium.getByText(/X Premium long post$/).waitFor()
+        await premium.getByText('282 / 25,000 weighted characters', { exact: true }).waitFor()
+        await assertLayout(page, width, 'light')
+        const approvePremium = premium.getByRole('button', { name: 'Approve', exact: true })
+        assert.equal(await approvePremium.isEnabled(), true)
+        if (width === 390) {
+          await approvePremium.click()
+          await premium.getByText('Approved', { exact: true }).waitFor()
+        }
+      }
     } finally {
       await context.close()
     }

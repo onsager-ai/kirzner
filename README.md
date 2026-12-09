@@ -279,6 +279,8 @@ top-level post. The command prints a review hash first; pass it back with
   `tags` as a string array, an HTTPS `target_url`, and any `notes` as
   needed. `status` defaults to `approved`. Entries already posted require
   an RFC 3339 `posted_at` and can include `posted_url` and `owner_steps`.
+  On an X channel, set `"long_post": true` to use the X Premium limit of
+  25,000 weighted characters. The standard limit is 280.
 - Supply `assets` in upload order. Each entry contains a `path` relative to
   the manifest, optional `alt_text`, and an optional expected `sha256`
   as lowercase hex. Kirzner copies PNG, JPEG, and WebP files up to 10 MiB
