@@ -212,21 +212,18 @@ scope from the encrypted payload. Neither uses the display label as identity.
 
 ## 3. Master key and zero-loss rotation
 
-Select keys in order from a compatible KMS provider (future and optional), OS
-keyring, or `<PRODUCT>_MASTER_KEY` (for Kirzner, `KIRZNER_MASTER_KEY`). An env
-key is exactly 32 decoded bytes, as 43 characters of canonical unpadded
-base64url or 64 hexadecimal digits. The KEK ID is the lowercase hexadecimal
-SHA-256 of the raw key. Use a separate KEK per product database. A KMS integration
-must supply the same key identity and AES-GCM nonce, AAD and tag semantics.
-A configured source failure must fail closed. Only KEKs may live in env as secrets.
+Kirzner selects keys from explicit files or systemd's credential directory.
+See [key file setup](self-hosting.md#credential-key-files). A key is exactly
+32 decoded bytes, as 43 characters of canonical unpadded base64url or 64
+hexadecimal digits. Key files may end in a newline. The KEK ID is the lowercase
+hexadecimal SHA-256 of the raw key. A configured source failure must fail
+closed. A future KMS integration must supply the same key identity and AES-GCM
+nonce, AAD and tag semantics.
 
-Kirzner v1 uses `KIRZNER_MASTER_KEY` in a mode-`0600` systemd environment
-file, with `KIRZNER_MASTER_KEY_PREVIOUS` during rotation.
-
-One KEK is active for new writes. The selected source may supply the previous
-key for rotation (`<PRODUCT>_MASTER_KEY_PREVIOUS` for env) or a map of
-`{kek_id: key}` entries. Validate that each map ID matches its key. Initialize
-`credential_key_state` at store setup. Never reuse a KEK across databases.
+One KEK is active for new writes. During rotation, supply the previous key
+with `--master-key-previous-file` alongside the current key file or provide
+`kirzner-master-key-previous` in the systemd credential directory. Initialize
+`credential_key_state` at store setup. Use a separate KEK per product database.
 
 Every mutation that reads `active_kek_id` or creates or retires a wrap,
 including `create`, `replace`, `revoke`, `use_started` and `kek_rotate`,
@@ -244,13 +241,15 @@ For re-wrap, reserve a batch for the live wraps and check its size under the
 rotation lock. If the live count exceeds the batch, reserve again before
 sealing. Each retry consumes a fresh reservation for the seals it attempts.
 
-1. Stage the new key. Before Step 2, confirm from non-secret KEK IDs that all
-   running server and CLI instances loaded both keys. Include subsequent
+1. Stage the new key and restart servers with both keys. Before Step 2,
+   confirm from non-secret KEK IDs that all running server and CLI instances
+   loaded both keys. Include subsequent
    launches during rotation. An instance that missed the new KEK will refuse
    reads of re-wrapped rows until it loads the key. Take a recoverable
    pre-rotation backup and retain its KEKs separately under §3a.
-2. In one serialized write transaction (SQLite `BEGIN IMMEDIATE` or a
-   key-state row lock), open every active wrap with its old KEK and wrap
+2. Run `kirzner credentials rotate-kek` with both keys. In one serialized
+   write transaction (SQLite `BEGIN IMMEDIATE` or a key-state row lock),
+   open every active wrap with its old KEK and wrap
    AAD. Seal the same DEK with the new KEK, fresh nonce and new wrap AAD.
    Update only `kek_id`, `dek_nonce` and `wrapped_dek` on version rows.
    Any missing key or authentication failure rolls back the whole operation.
@@ -259,8 +258,9 @@ sealing. Each retry consumes a fresh reservation for the seals it attempts.
    and commit a `kek_rotate` audit event. The persisted active ID prevents
    a stale writer from adding a wrap under the retired key after the check.
 4. On a fresh DB snapshot, confirm the zero count and open every live envelope
-   with the new key. Let in-flight reads finish, then remove the old key from
-   live env/keyring configuration. Keep the separate recovery copy while a
+   with the new key. Let in-flight reads finish, then remove the previous
+   key file from the live configuration and restart the servers. Keep the
+   separate recovery copy while a
    retained backup requires it, or replace that backup before retiring the key.
    `payload_kek_id` values can still name the retired key.
 
@@ -278,7 +278,7 @@ credential with its upstream provider.
 
 - Back up KEKs separately from DB backups, on different media, with at least
   two independent copies (for example, an encrypted password manager and an
-  offline backup). Keeping the mode-`0600` systemd environment file
+  offline backup). Keeping the mode-`0600` master key file
   and SQLite backups on the same host defeats separation against host theft.
   An off-host or offline KEK backup is mandatory.
 - Record the backup's UTC timestamp and all required `kek_id` values as
@@ -652,8 +652,8 @@ session. No Vercel token or project/team env reader exists in Kirzner today.
    the scoped project.
 4. The read-only monitoring consumer cutover is live: `GET
    /api/monitoring/summary` with `Scope::Monitoring` bearer authentication
-   passed two consecutive daily parity checks. Keep only the KEK as an env-held
-   secret, plus the previous KEK during rotation.
+   passed two consecutive daily parity checks. Keep the KEK in a protected
+   file, with a separate previous key file during rotation.
 
 KMS-backed key selection remains future and optional.
 

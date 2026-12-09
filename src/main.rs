@@ -1,8 +1,10 @@
 use kirzner::{
-    AppState, BusinessStore, browser_runner, campaign, campaigns_track, credentials, linkedin,
+    AppState, BusinessStore, browser_runner, campaign, campaigns_track, credentials,
+    http::router_with_credentials,
+    linkedin,
     model::{Command, DraftEvidenceKind, OverwriteCheck},
     monitoring::{Collector, Platforms},
-    publish, router_with_allowed_origins, x,
+    publish, x,
 };
 use std::{
     collections::BTreeMap,
@@ -12,7 +14,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage:\n  kirzner\n  kirzner article import <markdown-path>\n  \
+const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-previous-file <PATH>]] [command]\n  kirzner article import <markdown-path>\n  \
     kirzner workspace settings show [--json]\n  \
     kirzner workspace settings set [--brand-name <v>] [--site-url <v>] [--enabled-channels <csv>] [--voice-notes <v>] [--schedule-notes <v>]\n  \
     kirzner publish package --experiment <id> --version <n> --article <id-or-path> \
@@ -67,6 +69,45 @@ const USAGE: &str = "Usage:\n  kirzner\n  kirzner article import <markdown-path>
     [--approval-hash <sha256>]\n  \
     kirzner credentials issue-token --scope <owner|agent|monitoring> --actor <actor_id> \
     [--capabilities <comma-separated-allowlist>]";
+
+#[derive(Default)]
+struct KeyFiles {
+    current: Option<PathBuf>,
+    previous: Option<PathBuf>,
+}
+
+impl KeyFiles {
+    fn parse(mut args: impl Iterator<Item = OsString>) -> io::Result<(Self, Vec<OsString>)> {
+        let mut files = Self::default();
+        let mut command = Vec::new();
+        while let Some(arg) = args.next() {
+            let path = match arg.to_str() {
+                Some("--master-key-file") => &mut files.current,
+                Some("--master-key-previous-file") => &mut files.previous,
+                _ => {
+                    command.push(arg);
+                    continue;
+                }
+            };
+            if path.is_some() {
+                return Err(usage());
+            }
+            let value = args
+                .next()
+                .filter(|value| !value.is_empty() && !value.as_encoded_bytes().starts_with(b"--"))
+                .ok_or_else(usage)?;
+            *path = Some(PathBuf::from(value));
+        }
+        if files.current.is_none() && files.previous.is_some() {
+            return Err(usage());
+        }
+        Ok((files, command))
+    }
+
+    fn load(&self) -> Result<credentials::crypto::Keys, credentials::Error> {
+        credentials::crypto::Keys::load(self.current.as_deref(), self.previous.as_deref())
+    }
+}
 
 enum Cli<'a> {
     Import(&'a Path),
@@ -368,7 +409,7 @@ impl Cli<'_> {
 
 #[tokio::main]
 async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (key_files, args) = KeyFiles::parse(std::env::args_os().skip(1))?;
     let data = default_data_dir(
         std::env::var_os("KIRZNER_DATA_DIR"),
         std::env::var_os("XDG_DATA_HOME"),
@@ -481,7 +522,7 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         let store = open_business_store(&data).await?;
         let credentials = store
             .credential_database()
-            .open(credentials::crypto::Keys::from_env()?)
+            .open(key_files.load()?)
             .await?;
         let collected = Collector::live()?
             .collect(
@@ -500,13 +541,13 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         && group == "browser"
         && verb == "prefill"
     {
-        browser_cli(&data, rest).await?;
+        browser_cli(&data, rest, &key_files).await?;
         return Ok(ExitCode::SUCCESS);
     }
     if let [group, rest @ ..] = args.as_slice()
         && group == "credentials"
     {
-        credentials_cli(&data, rest).await?;
+        credentials_cli(&data, rest, &key_files).await?;
         return Ok(ExitCode::SUCCESS);
     }
     if let [group, noun, verb, rest @ ..] = args.as_slice()
@@ -562,21 +603,21 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         && group == "publish"
         && command == "linkedin"
     {
-        linkedin_cli(&data, rest).await?;
+        linkedin_cli(&data, rest, &key_files).await?;
         return Ok(ExitCode::SUCCESS);
     }
     if let [group, command, rest @ ..] = args.as_slice()
         && group == "publish"
         && command == "x"
     {
-        x_cli(&data, rest).await?;
+        x_cli(&data, rest, &key_files).await?;
         return Ok(ExitCode::SUCCESS);
     }
     if let [group, command, rest @ ..] = args.as_slice()
         && group == "publish"
         && command == "bluesky"
     {
-        bluesky_cli(&data, rest).await?;
+        bluesky_cli(&data, rest, &key_files).await?;
         return Ok(ExitCode::SUCCESS);
     }
     if let [group, command, rest @ ..] = args.as_slice()
@@ -620,7 +661,7 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 let store = open_business_store(&data).await?;
                 let store = store
                     .credential_database()
-                    .open(credentials::crypto::Keys::from_env()?)
+                    .open(key_files.load()?)
                     .await?;
                 let results = campaign::run_campaign_with_credentials(
                     &std::env::current_dir()?,
@@ -741,11 +782,22 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             "Frontend build absent. Run npm --prefix frontend ci and npm --prefix frontend run build. The API is available."
         );
     }
+    let credential_store =
+        if key_files.current.is_some() || std::env::var_os("CREDENTIALS_DIRECTORY").is_some() {
+            Some(store.credential_database().open(key_files.load()?).await?)
+        } else {
+            None
+        };
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     println!("Kirzner ({}) http://127.0.0.1:{port}", store.backend());
     axum::serve(
         listener,
-        router_with_allowed_origins(AppState::new(store, data), frontend, allowed_origins),
+        router_with_credentials(
+            AppState::new(store, data),
+            frontend,
+            allowed_origins,
+            credential_store,
+        ),
     )
     .await?;
     Ok(ExitCode::SUCCESS)
@@ -756,6 +808,7 @@ fn frontend_dir(configured: Option<OsString>) -> PathBuf {
 }
 
 async fn open_business_store(data: &Path) -> Result<BusinessStore, Box<dyn std::error::Error>> {
+    #[cfg(not(unix))]
     std::fs::create_dir_all(data)?;
     let url = format!("sqlite://{}", data.join("kirzner.sqlite3").display());
     Ok(BusinessStore::connect(&url).await?)
@@ -802,11 +855,14 @@ async fn campaign_preflight(
     })
 }
 
-async fn credentials_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
+async fn credentials_cli(
+    data: &Path,
+    args: &[OsString],
+    key_files: &KeyFiles,
+) -> Result<(), Box<dyn std::error::Error>> {
     use credentials::{
         Actor,
         auth::{Capability, Scope},
-        crypto::Keys,
         providers::LiveVerifier,
     };
     eprintln!("Kirzner data directory: {}", data.display());
@@ -837,7 +893,7 @@ async fn credentials_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn s
                     .map_err(|_| credentials::Error::Invalid)?;
             }
             let database = open_business_store(data).await?.credential_database();
-            let store = database.open(Keys::from_env()?).await?;
+            let store = database.open(key_files.load()?).await?;
             let credential = store
                 .import_browser_session(&Actor::system(), provider, account, &bytes)
                 .await?;
@@ -869,7 +925,7 @@ async fn credentials_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn s
                 return Err(credentials::Error::Invalid.into());
             }
             let database = open_business_store(data).await?.credential_database();
-            let store = database.open(Keys::from_env()?).await?;
+            let store = database.open(key_files.load()?).await?;
             let actor = Actor::system();
             let app = if verb == "import-x-app" {
                 store.import_x_app(&actor, &bytes).await?
@@ -898,7 +954,7 @@ async fn credentials_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn s
             println!("{}", token.as_str());
         }
         [verb] if verb == "import-env" || verb == "rotate-kek" || verb == "list" => {
-            let keys = Keys::from_env()?;
+            let keys = key_files.load()?;
             let database = open_business_store(data).await?.credential_database();
             let store = database.open(keys).await?;
             if verb == "rotate-kek" {
@@ -993,7 +1049,11 @@ impl<'a> BrowserFlags<'a> {
 }
 
 #[cfg(unix)]
-async fn browser_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
+async fn browser_cli(
+    data: &Path,
+    args: &[OsString],
+    key_files: &KeyFiles,
+) -> Result<(), Box<dyn std::error::Error>> {
     let flags = BrowserFlags::parse(args)?;
     let approved = flags.get("--approval-hash")?;
     let has_inline = flags.values.contains_key("--title")
@@ -1012,7 +1072,7 @@ async fn browser_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::
             (provider, id) => {
                 let store = business
                     .credential_database()
-                    .open(credentials::crypto::Keys::from_env()?)
+                    .open(key_files.load()?)
                     .await?;
                 campaign_browser_credential(&store, provider, id).await?
             }
@@ -1028,7 +1088,8 @@ async fn browser_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::
                 flags.allow_held,
             )
             .await?;
-        return prefill_browser_draft(data, provider, &credential_id, &draft, approved).await;
+        return prefill_browser_draft(data, provider, &credential_id, &draft, approved, key_files)
+            .await;
     }
 
     if flags.allow_draft || flags.allow_held || flags.values.contains_key("--channel") {
@@ -1046,7 +1107,8 @@ async fn browser_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::
             tags: Vec::new(),
             images: flags.images,
         };
-        return prefill_browser_draft(data, provider, credential_id, &draft, approved).await;
+        return prefill_browser_draft(data, provider, credential_id, &draft, approved, key_files)
+            .await;
     }
 
     let post_path = Path::new(flags.values.get("--post").copied().ok_or_else(usage)?);
@@ -1061,13 +1123,16 @@ async fn browser_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::
         );
         return Ok(());
     };
-    run_browser(browser_runner::Prefill {
-        data_dir: data,
-        provider,
-        credential_id,
-        post_path,
-        approval_hash,
-    })
+    run_browser(
+        browser_runner::Prefill {
+            data_dir: data,
+            provider,
+            credential_id,
+            post_path,
+            approval_hash,
+        },
+        key_files,
+    )
     .await
 }
 
@@ -1115,6 +1180,7 @@ async fn prefill_browser_draft(
     credential_id: &str,
     draft: &browser_runner::Draft,
     approved: Option<&str>,
+    key_files: &KeyFiles,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let Some(approval_hash) = approved else {
         println!(
@@ -1124,26 +1190,30 @@ async fn prefill_browser_draft(
         return Ok(());
     };
     let post = TempBrowserDraft::write(draft)?;
-    run_browser(browser_runner::Prefill {
-        data_dir: data,
-        provider,
-        credential_id,
-        post_path: &post.0,
-        approval_hash,
-    })
+    run_browser(
+        browser_runner::Prefill {
+            data_dir: data,
+            provider,
+            credential_id,
+            post_path: &post.0,
+            approval_hash,
+        },
+        key_files,
+    )
     .await
 }
 
 #[cfg(unix)]
 async fn run_browser(
     request: browser_runner::Prefill<'_>,
+    key_files: &KeyFiles,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use io::Write;
 
     let store = open_business_store(request.data_dir)
         .await?
         .credential_database()
-        .open(credentials::crypto::Keys::from_env()?)
+        .open(key_files.load()?)
         .await?;
     browser_runner::Runner::default()
         .run(&store, &credentials::Actor::system(), request, |receipt| {
@@ -1210,7 +1280,11 @@ impl Drop for TempBrowserDraft {
     }
 }
 
-async fn linkedin_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
+async fn linkedin_cli(
+    data: &Path,
+    args: &[OsString],
+    key_files: &KeyFiles,
+) -> Result<(), Box<dyn std::error::Error>> {
     let flags = flags_optional(
         args,
         &["--credential", "--post"],
@@ -1239,7 +1313,7 @@ async fn linkedin_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std:
         let store = open_business_store(data)
             .await?
             .credential_database()
-            .open(credentials::crypto::Keys::from_env()?)
+            .open(key_files.load()?)
             .await?;
         let receipt = linkedin
             .publish(
@@ -1326,7 +1400,11 @@ impl<'a> PublishPostFlags<'a> {
     }
 }
 
-async fn x_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
+async fn x_cli(
+    data: &Path,
+    args: &[OsString],
+    key_files: &KeyFiles,
+) -> Result<(), Box<dyn std::error::Error>> {
     let flags = PublishPostFlags::parse(args)?;
     if let Some(campaign) = flags.campaign {
         let post_slug = text(flags.post)?;
@@ -1345,7 +1423,7 @@ async fn x_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error:
             .map_err(|error| error.to_string())?;
         let store = business
             .credential_database()
-            .open(credentials::crypto::Keys::from_env()?)
+            .open(key_files.load()?)
             .await?;
         let credential = campaigns_track::x_campaign_credential(&store, flags.credential)
             .await
@@ -1391,7 +1469,7 @@ async fn x_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error:
         let store = open_business_store(data)
             .await?
             .credential_database()
-            .open(credentials::crypto::Keys::from_env()?)
+            .open(key_files.load()?)
             .await?;
         let receipt = x::X::live()?
             .publish(
@@ -1410,14 +1488,18 @@ async fn x_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-async fn bluesky_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
+async fn bluesky_cli(
+    data: &Path,
+    args: &[OsString],
+    key_files: &KeyFiles,
+) -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|arg| {
         matches!(
             arg.to_str(),
             Some("--reply-cid" | "--root-uri" | "--root-cid" | "--text")
         )
     }) {
-        return bluesky_external_reply_cli(data, args).await;
+        return bluesky_external_reply_cli(data, args, key_files).await;
     }
     let (flags, campaign) = PublishPostFlags::bluesky(args)?;
     let post_slug = text(flags.post)?;
@@ -1450,6 +1532,7 @@ async fn bluesky_cli(data: &Path, args: &[OsString]) -> Result<(), Box<dyn std::
                 &credential,
                 post,
                 hash,
+                || key_files.load(),
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -1518,6 +1601,7 @@ impl<'a> ExternalReplyFlags<'a> {
 async fn bluesky_external_reply_cli(
     data: &Path,
     args: &[OsString],
+    key_files: &KeyFiles,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let flags = ExternalReplyFlags::parse(args)?;
     let parent = campaign::StrongRef {
@@ -1550,6 +1634,7 @@ async fn bluesky_external_reply_cli(
             reply,
             flags.text,
             expected,
+            || key_files.load(),
         )
         .await?;
         println!("{}", serde_json::to_string_pretty(&receipt)?);

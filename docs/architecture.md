@@ -10,7 +10,9 @@ executor loops, event buses, plugin registries, or workflow engines.
 ## Storage
 
 `BusinessStore` stores one workspace document in SQLite. Migrations run at
-startup. Related decisions, proposal revisions, handoff snapshots, returns
+startup. The workspace database also holds encrypted credentials. On Unix,
+Kirzner checks its ownership and permissions before opening it. See
+[key and database permissions](self-hosting.md#credential-key-files). Related decisions, proposal revisions, handoff snapshots, returns
 (including original text), conflicting contents, reviews, actions,
 observations, reconciliations, and adopted learning are retained. Revision
 compare-and-swap and a transaction make each business operation atomic and

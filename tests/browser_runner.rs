@@ -265,7 +265,7 @@ set -eu
 mode=$1 marker=$2 release=$3 state=$4 payload=$5 platform=$6
 test "$(stat -c '%a' "$state")" = 600
 test "$(stat -c '%a' "$(dirname "$state")")" = 700
-test -z "${KIRZNER_MASTER_KEY:-}"
+test -z "${CREDENTIALS_DIRECTORY:-}"
 grep -q synthetic-session-value "$state"
 grep -q Approved "$payload"
 printf '%s\n' "$state" > "$marker"

@@ -15,6 +15,15 @@ use zeroize::{Zeroize, Zeroizing};
 
 type Result<T> = std::result::Result<T, Error>;
 
+#[cfg(unix)]
+fn private_file(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    // SAFETY: geteuid takes no arguments and returns the process's effective UID.
+    let euid = unsafe { libc::geteuid() };
+    metadata.is_file() && metadata.mode() & 0o077 == 0 && metadata.uid() == euid
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error("Invalid credential input")]
@@ -27,7 +36,9 @@ pub enum Error {
     Unavailable,
     #[error("Credential target does not match")]
     Target,
-    #[error("Credential master key is missing, malformed, or inactive")]
+    #[error(
+        "Credential master key is missing, malformed, inactive, or has unsafe file permissions or ownership"
+    )]
     Key,
     #[error("Credential master key needs rotation")]
     KeyLimit,
