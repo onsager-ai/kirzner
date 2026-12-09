@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { chromium, webkit } from 'playwright-core'
 import { articlePostUrl, withOwnerFixture } from './owner-fixture.mjs'
+import { syntheticWechatDraftUrl, verifyWechatDraft } from './wechat-draft-fixture.mjs'
 
 const base = process.env.KIRZNER_TEST_URL || 'http://127.0.0.1:4317'
 const artifacts = 'test-results'
@@ -155,6 +156,13 @@ async function seedPublishing(page) {
   assert.equal(approved.workspace.experiments.find(item => item.id === experiment_id).decisions.at(-1).approved, true)
   const byPlatform = Object.fromEntries(packages.map(entry => [entry.platform, entry]))
   for (const { draft } of variants) {
+    if (draft === 'wechat_oa') {
+      const bundle = await api(`/api/articles/${article.id}/packages/wechat_oa`)
+      assert.equal(bundle.attempt_id, byPlatform[draft].attempt_id)
+      assert.equal(bundle.package_digest, byPlatform[draft].package_digest)
+      await verifyWechatDraft(page.context().browser(), bundle, { api, command, experimentId: experiment_id })
+      continue
+    }
     const { attempt_id, package_digest } = byPlatform[draft]
     const scope = { attempt_id, package_digest, version: 1, evidence_kind: 'synthetic' }
     await command({ type: 'prepare_draft', ...scope, overwrite_check: 'empty', evidence: 'Synthetic editor was empty.' })
@@ -704,7 +712,8 @@ async function verifyRadar(page, variant, fixture) {
   const result = platformResults.getByRole('article', { name: variant.name, exact: true })
   await result.getByText(`synthetic-${variant.draft}-draft`, { exact: true }).waitFor()
   await result.getByText('Digest match', { exact: true }).waitFor()
-  assert.equal(await result.getByRole('link', { name: 'Draft URL', exact: true }).getAttribute('href'), `https://example.com/drafts/${variant.draft}`)
+  const draftUrl = variant.draft === 'wechat_oa' ? syntheticWechatDraftUrl : `https://example.com/drafts/${variant.draft}`
+  assert.equal(await result.getByRole('link', { name: 'Draft URL', exact: true }).getAttribute('href'), draftUrl)
   await result.getByText('Publishing checklist and evidence', { exact: true }).click()
   await result.getByRole('region', { name: `${variant.name} publishing checklist`, exact: true }).waitFor()
   await result.getByText('Publishing checklist and evidence', { exact: true }).click()
