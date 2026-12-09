@@ -561,6 +561,28 @@ published post IDs. If the outcome is unknown, check X before trying again.
 A publish error includes the draft ID when X confirmed it. The adapter has
 synthetic loopback coverage. See [X Articles API](https://docs.x.com/x-api/articles/introduction).
 
+### Publish a passkey-approved X Article
+
+On Unix, run the publisher with separately provisioned trust and member files
+and a private state directory:
+
+```sh
+kirzner publish approved-x-article <handoff.json> <trust.json> <member.json> <state-dir>
+```
+
+The root-owned trust file contains `destination` (`account`, `channel`,
+`api_base`, and `credential_id`) and `webauthn` (`algorithm`, `credential_id`,
+`origin`, `public_key_pem`, and `rp_id`). The private member file contains
+`credential_id` and a `member` object with `access_token`, `refresh_token`,
+`expires_at`, `user_id`, and `username`. Use a dedicated directory with mode
+`0700` for the claims.
+
+A confirmed publication prints its live URL. A failure prints a fixed error
+code. If a write ends with `PUBLISH_UNCERTAIN` or the process stops with an
+unfinished claim, retain the claim for reconciliation. Submitting the same
+handoff again never sends another write once it has been claimed. This command
+accepts coverless articles and has synthetic loopback coverage.
+
 ### Publish a staged Bluesky post
 
 ```sh
