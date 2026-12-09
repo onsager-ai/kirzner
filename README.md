@@ -152,14 +152,17 @@ On a Unix desktop with Node, installed frontend dependencies, and visible Chromi
 run these commands from a trusted Kirzner checkout. The operator supplies a
 Playwright `storageState` export through piped stdin or `--file`. Remove any
 plaintext export after confirming import. Reimporting the same provider and
-account rotates the credential in place. Use the existing
-`KIRZNER_MASTER_KEY` setup and the same `KIRZNER_DATA_DIR` for both commands.
+account rotates the credential in place. Use the same
+[credential key file](docs/self-hosting.md#credential-key-files) and
+`KIRZNER_DATA_DIR` for both commands.
 
 ```sh
-kirzner credentials import-browser-session --provider juejin --account my-account \
+kirzner --master-key-file /path/to/private/master-key \
+  credentials import-browser-session --provider juejin --account my-account \
   --file /path/to/private/storage-state.json
 kirzner browser prefill --platform juejin --credential <id> --post draft.json
-kirzner browser prefill --platform juejin --credential <id> --post draft.json \
+kirzner --master-key-file /path/to/private/master-key \
+  browser prefill --platform juejin --credential <id> --post draft.json \
   --approval-hash <sha256>
 ```
 
@@ -310,8 +313,8 @@ binds IPv4 loopback and serves one local workspace.
 ## Backup
 
 Stop Kirzner first. Back up the SQLite database and referenced files together.
-Restore into a fresh data directory. Back up `KIRZNER_MASTER_KEY` separately
-and restore the same value so encrypted credentials remain decryptable.
+Restore into a fresh data directory. Back up the credential master key file
+separately and restore the same value to decrypt stored credentials.
 
 ```sh
 python3 scripts/backup.py backup backups/first

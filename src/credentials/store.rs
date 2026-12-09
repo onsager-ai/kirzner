@@ -27,6 +27,45 @@ impl Database {
         Self { pool }
     }
 
+    #[cfg(unix)]
+    pub(crate) fn prepare_file(path: &std::path::Path, create: bool) -> Result<()> {
+        use std::{
+            fs,
+            io::ErrorKind,
+            os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+        };
+
+        if create
+            && matches!(fs::symlink_metadata(path), Err(error) if error.kind() == ErrorKind::NotFound)
+        {
+            if let Some(parent) = path.parent() {
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(parent)
+                    .map_err(|_| Error::Database)?;
+            }
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+            {
+                Ok(_) => (),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+                Err(_) => return Err(Error::Database),
+            }
+        }
+
+        // SQLite opens its own connections by path. Check the final path before
+        // letting it open the database, rejecting symlinks and other special files.
+        let metadata = fs::symlink_metadata(path).map_err(|_| Error::Database)?;
+        if !super::private_file(&metadata) {
+            return Err(Error::Database);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn bluesky_app_passwords(&self) -> Result<Vec<Credential>> {
         Ok(sqlx::query_as(
             "SELECT * FROM credentials WHERE provider = 'bluesky' AND kind = 'app_password'",
@@ -1200,4 +1239,54 @@ async fn confirm_wrap_ids(conn: &mut SqliteConnection, active: &str, old: &str) 
     } else {
         Err(Error::Envelope)
     }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn workspace_database_creation_and_permission_checks() {
+    use crate::{BusinessStore, storage::StorageError};
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    let parent = std::env::temp_dir().join(format!("kirzner-db-test-{}", uuid().unwrap()));
+    let data = parent.join("workspace");
+    let path = data.join("test.sqlite");
+    let url = format!("sqlite://{}", path.display());
+    let store = BusinessStore::connect(&url).await.unwrap();
+    store.close().await;
+    for (path, mode) in [(&parent, 0o700), (&data, 0o700), (&path, 0o600)] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            mode
+        );
+    }
+    BusinessStore::connect_readonly(&url)
+        .await
+        .unwrap()
+        .close()
+        .await;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    for result in [
+        BusinessStore::connect(&url).await,
+        BusinessStore::connect_readonly(&url).await,
+    ] {
+        assert!(matches!(
+            result,
+            Err(StorageError::CredentialDatabase(Error::Database))
+        ));
+    }
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let link = data.join("linked.sqlite");
+    symlink(&path, &link).unwrap();
+    assert!(matches!(
+        BusinessStore::connect(&format!("sqlite://{}", link.display())).await,
+        Err(StorageError::CredentialDatabase(Error::Database))
+    ));
+    fs::remove_dir_all(parent).unwrap();
 }

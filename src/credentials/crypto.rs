@@ -5,11 +5,44 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use sha2::{Digest, Sha256};
-use std::fmt;
+use std::{fmt, fs, io::Read, path::Path};
 use zeroize::Zeroizing;
 
 pub const PRODUCT: &str = "kirzner";
 pub const ALGORITHM: &str = "aes-256-gcm";
+
+fn read_key(path: &Path) -> Result<MasterKey> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // Reject symlinks and avoid blocking on a FIFO before checking its type.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| Error::Key)?;
+    let metadata = file.metadata().map_err(|_| Error::Key)?;
+    if !metadata.is_file() {
+        return Err(Error::Key);
+    }
+    #[cfg(unix)]
+    if !super::private_file(&metadata) {
+        return Err(Error::Key);
+    }
+    // Bound reads of misconfigured files and keep the raw bytes in one allocation.
+    const LIMIT: usize = 4096;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(LIMIT + 1));
+    file.take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Key)?;
+    if bytes.len() > LIMIT {
+        return Err(Error::Key);
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| Error::Key)?;
+    let value = Zeroizing::new(text.trim_end_matches(['\r', '\n']).to_owned());
+    MasterKey::parse(&value)
+}
 
 pub struct MasterKey {
     id: String,
@@ -73,6 +106,7 @@ impl Keys {
         Ok(Self { current, previous })
     }
 
+    #[cfg(test)]
     pub fn from_env() -> Result<Self> {
         let active = Zeroizing::new(std::env::var("KIRZNER_MASTER_KEY").map_err(|_| Error::Key)?);
         let previous = match std::env::var("KIRZNER_MASTER_KEY_PREVIOUS") {
@@ -81,6 +115,36 @@ impl Keys {
             Err(_) => return Err(Error::Key),
         };
         Self::new(MasterKey::parse(&active)?, previous)
+    }
+
+    pub fn from_files(current_path: &Path, previous_path: Option<&Path>) -> Result<Self> {
+        let current = read_key(current_path)?;
+        let previous = previous_path.map(read_key).transpose()?;
+        Self::new(current, previous)
+    }
+
+    pub fn from_credentials_dir(dir: &Path) -> Result<Self> {
+        let previous = dir.join("kirzner-master-key-previous");
+        let previous = match fs::symlink_metadata(&previous) {
+            Ok(_) => Some(previous.as_path()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err(Error::Key),
+        };
+        Self::from_files(&dir.join("kirzner-master-key"), previous)
+    }
+
+    pub fn load(master_key_file: Option<&Path>, previous_key_file: Option<&Path>) -> Result<Self> {
+        match (master_key_file, previous_key_file) {
+            (Some(current), previous) => Self::from_files(current, previous),
+            (None, Some(_)) => Err(Error::Key),
+            (None, None) => {
+                let dir = std::env::var_os("CREDENTIALS_DIRECTORY").ok_or(Error::Key)?;
+                if dir.is_empty() {
+                    return Err(Error::Key);
+                }
+                Self::from_credentials_dir(Path::new(&dir))
+            }
+        }
     }
 
     pub(super) fn current(&self) -> &MasterKey {
@@ -258,6 +322,40 @@ pub fn open_payload(
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[cfg(unix)]
+    #[test]
+    fn key_files_require_private_regular_files() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = std::env::temp_dir().join(format!("kirzner-key-test-{}", uuid().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let key_file = dir.join("kirzner-master-key");
+        let key = "ab".repeat(32);
+        let expected = MasterKey::parse(&key).unwrap();
+        assert!(matches!(Keys::from_files(&key_file, None), Err(Error::Key)));
+        fs::write(&key_file, format!("{key}\r\n")).unwrap();
+        for mode in [0o600, 0o400] {
+            fs::set_permissions(&key_file, fs::Permissions::from_mode(mode)).unwrap();
+            let keys = Keys::from_credentials_dir(&dir).unwrap();
+            assert_eq!(keys.current().id(), expected.id());
+            assert!(keys.previous().is_none());
+        }
+        for mode in [0o644, 0o640, 0o666] {
+            fs::set_permissions(&key_file, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(matches!(Keys::from_credentials_dir(&dir), Err(Error::Key)));
+        }
+
+        fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600)).unwrap();
+        let previous = dir.join("kirzner-master-key-previous");
+        symlink(&key_file, &previous).unwrap();
+        assert!(matches!(Keys::from_credentials_dir(&dir), Err(Error::Key)));
+        fs::remove_file(&previous).unwrap();
+        symlink(dir.join("missing"), &previous).unwrap();
+        assert!(matches!(Keys::from_credentials_dir(&dir), Err(Error::Key)));
+        assert!(matches!(Keys::from_files(&dir, None), Err(Error::Key)));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn field<'a>(value: &'a Value, key: &str) -> &'a str {
         value[key].as_str().unwrap()

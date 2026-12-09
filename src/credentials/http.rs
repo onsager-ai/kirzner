@@ -1,6 +1,6 @@
 use super::{
     Actor, AuditFilter, Database, Error, Payload, Provider, Result, Store,
-    crypto::{Keys, random},
+    crypto::random,
     providers::{LiveVerifier, Verifier, linkedin_member_check},
     timestamp,
 };
@@ -37,7 +37,7 @@ use zeroize::Zeroizing;
 #[derive(Clone)]
 struct HttpState {
     database: Database,
-    keys: KeySource,
+    store: Option<Store>,
     verifier: Arc<dyn Verifier>,
     captures: Arc<Captures>,
     linkedin: Result<LinkedIn>,
@@ -46,18 +46,9 @@ struct HttpState {
     x_states: Arc<OAuthStates<Zeroizing<String>>>,
 }
 
-#[derive(Clone)]
-enum KeySource {
-    Environment,
-    Configured(Store),
-}
-
 impl HttpState {
-    async fn store(&self) -> Result<Store> {
-        match &self.keys {
-            KeySource::Environment => self.database.open(Keys::from_env()?).await,
-            KeySource::Configured(store) => Ok(store.clone()),
-        }
+    fn store(&self) -> Result<&Store> {
+        self.store.as_ref().ok_or(Error::Key)
     }
 }
 
@@ -164,22 +155,19 @@ impl From<Error> for ApiError {
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
-pub(crate) fn environment_router(database: Database, verifier: Arc<dyn Verifier>) -> Router {
-    routes(HttpState {
+pub(crate) fn live_router(database: Database, store: Option<Store>) -> Router {
+    configured_router(
         database,
-        keys: KeySource::Environment,
-        verifier,
-        captures: Arc::default(),
-        linkedin: LinkedIn::live(),
-        linkedin_states: Arc::default(),
-        x: X::live(),
-        x_states: Arc::default(),
-    })
+        store,
+        Arc::new(LiveVerifier),
+        LinkedIn::live(),
+        X::live(),
+    )
 }
 
 /// Build the credential routes with an explicit store and read-only verifier.
 pub fn router(database: Database, store: Store, verifier: Arc<dyn Verifier>) -> Router {
-    configured_router(database, store, verifier, LinkedIn::live(), X::live())
+    configured_router(database, Some(store), verifier, LinkedIn::live(), X::live())
 }
 
 /// Supply an explicit LinkedIn client for a configured credential router.
@@ -189,7 +177,7 @@ pub fn router_with_linkedin(
     verifier: Arc<dyn Verifier>,
     linkedin: LinkedIn,
 ) -> Router {
-    configured_router(database, store, verifier, Ok(linkedin), X::live())
+    configured_router(database, Some(store), verifier, Ok(linkedin), X::live())
 }
 
 /// Supply an explicit X client for a configured credential router.
@@ -199,19 +187,19 @@ pub fn router_with_x(
     verifier: Arc<dyn Verifier>,
     x: X,
 ) -> Router {
-    configured_router(database, store, verifier, LinkedIn::live(), Ok(x))
+    configured_router(database, Some(store), verifier, LinkedIn::live(), Ok(x))
 }
 
 fn configured_router(
     database: Database,
-    store: Store,
+    store: Option<Store>,
     verifier: Arc<dyn Verifier>,
     linkedin: Result<LinkedIn>,
     x: Result<X>,
 ) -> Router {
     routes(HttpState {
         database,
-        keys: KeySource::Configured(store),
+        store,
         verifier,
         captures: Arc::default(),
         linkedin,
@@ -219,10 +207,6 @@ fn configured_router(
         x,
         x_states: Arc::default(),
     })
-}
-
-pub(crate) fn live_verifier() -> Arc<dyn Verifier> {
-    Arc::new(LiveVerifier)
 }
 
 fn routes(state: HttpState) -> Router {
@@ -383,7 +367,7 @@ async fn unknown() -> ApiError {
 }
 
 async fn list(State(state): State<HttpState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.store().await?.list().await?))
+    Ok(Json(state.store()?.list().await?))
 }
 
 #[derive(Deserialize)]
@@ -448,7 +432,7 @@ async fn create(
     }
     let payload =
         Payload::parse_for_kind(input.provider, &input.kind, input.payload.get().as_bytes())?;
-    let store = state.store().await?;
+    let store = state.store()?;
     let check = state.verifier.verify(&payload).await?;
     Ok((
         StatusCode::CREATED,
@@ -468,7 +452,7 @@ async fn replace(
     if input.expected_version <= 0 {
         return Err(Error::Invalid.into());
     }
-    let store = state.store().await?;
+    let store = state.store()?;
     let current = store.get(&id).await?;
     if current.current_version != Some(input.expected_version) {
         return Err(Error::Conflict.into());
@@ -497,7 +481,7 @@ async fn revoke(
     Extension(owner): Extension<Owner>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.store().await?.revoke(&owner.actor, &id).await?))
+    Ok(Json(state.store()?.revoke(&owner.actor, &id).await?))
 }
 
 async fn verify(
@@ -505,7 +489,7 @@ async fn verify(
     Extension(owner): Extension<Owner>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    let store = state.store().await?;
+    let store = state.store()?;
     Ok(Json(
         store
             .verify_with_x(
@@ -523,7 +507,7 @@ async fn audit(
     filter: std::result::Result<Query<AuditFilter>, QueryRejection>,
 ) -> ApiResult<impl IntoResponse> {
     let Query(filter) = filter.map_err(|_| Error::Invalid)?;
-    Ok(Json(state.store().await?.audit(filter).await?))
+    Ok(Json(state.store()?.audit(filter).await?))
 }
 
 const OAUTH_TTL: Duration = Duration::from_secs(600);
@@ -890,7 +874,7 @@ async fn linkedin_start(
 ) -> ApiResult<Response> {
     let redirect_uri = oauth_redirect_uri("KIRZNER_LINKEDIN_REDIRECT_URI", REDIRECT_PATH)?;
     let linkedin = state.linkedin.as_ref().map_err(|error| *error)?;
-    let store = state.store().await?;
+    let store = state.store()?;
     let app = store.linkedin_app().await?;
     let version = app.current_version.ok_or(Error::Unavailable)?;
     let (url, session_bind) = store
@@ -949,7 +933,7 @@ async fn finish_linkedin_callback(
 ) -> ApiResult<()> {
     let code = input.code()?;
     let linkedin = state.linkedin.as_ref().map_err(|error| *error)?;
-    let store = state.store().await?;
+    let store = state.store()?;
     let (payload, verified) = store
         .use_linkedin_app(
             &pending.actor,
@@ -993,7 +977,7 @@ async fn x_start(
 ) -> ApiResult<Response> {
     let redirect_uri = oauth_redirect_uri("KIRZNER_X_REDIRECT_URI", x::REDIRECT_PATH)?;
     let x = state.x.as_ref().map_err(|error| *error)?;
-    let store = state.store().await?;
+    let store = state.store()?;
     let app = store.x_app().await?;
     let version = app.current_version.ok_or(Error::Unavailable)?;
     let (url, session_bind) = store
@@ -1050,7 +1034,7 @@ async fn finish_x_callback(
 ) -> ApiResult<()> {
     let code = input.code()?;
     let x = state.x.as_ref().map_err(|error| *error)?;
-    let store = state.store().await?;
+    let store = state.store()?;
     let payload = store
         .use_x_app(
             &pending.actor,

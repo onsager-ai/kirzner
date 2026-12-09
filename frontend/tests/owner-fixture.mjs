@@ -23,13 +23,13 @@ export async function withOwnerFixture(verify) {
   let exited
   try {
     const key = randomBytes(32)
+    await writeFile(join(directory, 'kirzner-master-key'), key.toString('hex'), { mode: 0o600 })
     const env = {
       ...process.env,
       KIRZNER_DATA_DIR: directory,
       KIRZNER_FRONTEND_DIR: frontend,
-      KIRZNER_MASTER_KEY: key.toString('hex'),
+      CREDENTIALS_DIRECTORY: directory,
     }
-    delete env.KIRZNER_MASTER_KEY_PREVIOUS
     const { stdout } = await exec(binary, ['credentials', 'issue-token', '--scope', 'owner', '--actor', 'synthetic-owner'], { env })
     await exec(binary, ['credentials', 'list'], { env })
 

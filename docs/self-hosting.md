@@ -24,20 +24,62 @@ and Node 22.12+ are required. The server prints its local URL on startup.
 | `KIRZNER_BROWSER_PREFILL_SCRIPT` | Path to the browser pre-fill script | Detected from the checkout or install layout |
 | `KIRZNER_PLAYWRIGHT_CORE_PATH` | Path to the installed `playwright-core` package | Detected from the checkout or install layout |
 | `KIRZNER_WECHAT_PROXY_URL` | Optional proxy for WeChat API requests | Unset |
-| `KIRZNER_MASTER_KEY` | Key used to encrypt stored credentials | Unset |
-| `KIRZNER_MASTER_KEY_PREVIOUS` | Previous key during credential key rotation | Unset |
 
-Store secrets in a protected environment file. This example path is specific
-to a systemd user service; choose a suitable location for other setups.
+### Credential key files
+
+On Unix, create a private key file as the account that runs Kirzner. If you
+already have an encrypted credential store, copy your existing key value into
+the new file and remove the old master-key settings from the service environment.
+Generate a key only for a new store.
 
 ```sh
-mkdir -p ~/.config/kirzner
-install -m 600 /dev/null ~/.config/kirzner/master-key.env
-openssl rand -hex 32
+mkdir -p "$HOME/.config/kirzner"
+(umask 077; set -C; openssl rand -hex 32 > "$HOME/.config/kirzner/master-key")
+kirzner --master-key-file "$HOME/.config/kirzner/master-key"
 ```
 
-Put the generated value in that file as `KIRZNER_MASTER_KEY=...` and load it
-through the service's `EnvironmentFile=` directive.
+Use the same flag for CLI commands that unlock credentials. When rotating,
+pass the new key as `--master-key-file` and the old key as
+`--master-key-previous-file` to `kirzner credentials rotate-kek`. See the
+[rotation procedure](credentials.md#3-master-key-and-zero-loss-rotation).
+
+Without explicit flags, Kirzner reads `kirzner-master-key` and the optional
+`kirzner-master-key-previous` from systemd's `$CREDENTIALS_DIRECTORY`.
+If you configure a key, an invalid or missing file prevents the server from
+starting. With no key source configured, the server can run manual workflows.
+
+On Unix, key files and `kirzner.sqlite3` must be regular files owned by the
+effective user running Kirzner, with no group or other permission bits.
+Modes `0400` and `0600` are valid for key files. The database needs `0600`
+for normal reads and writes. Kirzner creates a new database with mode `0600`
+and any missing parent directories with mode `0700`. An unsafe database path,
+mode, or owner results in a credential database error before SQLite opens it.
+Before upgrading, stop Kirzner, check the database owner and run
+`chmod 600 /path/to/kirzner.sqlite3` if needed. Keep the data directory under
+the service account's control so other users cannot replace SQLite files.
+
+### systemd example
+
+```ini
+[Service]
+User=kirzner
+DynamicUser=no
+StateDirectory=kirzner
+StateDirectoryMode=0700
+Environment=KIRZNER_DATA_DIR=/var/lib/kirzner
+Environment=KIRZNER_FRONTEND_DIR=/usr/local/share/kirzner/dist
+LoadCredential=kirzner-master-key:/etc/credstore/kirzner-master-key
+ExecStart=/usr/local/bin/kirzner
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+```
+
+Check the owner and mode of the **delivered** credential file. Some systemd
+versions and mounts deliver a root-owned file with a read ACL for the service
+account. For those units, use an explicit service-owned key file (mode `0600`)
+in a private directory outside the home filesystem. Remove `LoadCredential=`
+and add `--master-key-file /etc/kirzner/private/master-key` to `ExecStart=`.
 
 Manual handoffs work right away. Bluesky publishing works after you connect a
 Bluesky app password in **Credentials**, or supply `BLUESKY_HANDLE` and
@@ -71,9 +113,9 @@ the publishing queue.
 ## Backup and restore
 
 Use `scripts/backup.py` to make a consistent backup of the SQLite data. The
-master key must be backed up separately and restored with the same value;
-without it, encrypted credentials cannot be decrypted. Restore the data and
-key before starting the service.
+master key file must be backed up separately and restored with the same value
+to decrypt stored credentials. Restore the data and key as the account that
+runs Kirzner before starting the service.
 
 ## Deploy and rollback
 
