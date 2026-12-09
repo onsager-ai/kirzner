@@ -1323,9 +1323,9 @@ async function verifyCampaignJourney(browser, safari) {
           })
         }
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
-        // Each viewport starts from the default campaign after the persistence journey above.
+        // Keep the over-limit review on the standard campaign, independent of list ordering.
         if (width === 390) await page.evaluate(() => localStorage.removeItem('kirzner-campaigns-selection'))
-        await visit(page, '/campaigns', 'Campaigns', origin)
+        await visit(page, `/campaigns?campaign=${id}`, 'Campaigns', origin)
         await overview.getByText('Published / Tracked', { exact: true }).waitFor()
         if (width === 390) {
           const campaignFold = page.locator('.page-heading-row .mobile-filter-fold')

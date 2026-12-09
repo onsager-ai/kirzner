@@ -415,14 +415,14 @@ function ChannelReview({ campaign, item, review, pending, error, delivery, chann
   const unit = isX ? 'weighted characters' : 'characters'
   const over = limit !== undefined && count > limit
   const revisionChips = ['Less hype', 'Add release link']
-  if (limit !== undefined) revisionChips.unshift(`Trim to ${limit.toLocaleString()} ${unit}`)
+  if (limit !== undefined) revisionChips.unshift(`Trim to ${limit.toLocaleString('en-US')} ${unit}`)
   const posted = item.status === 'posted'
   const approved = item.status === 'approved'
   const held = Boolean(item.hold_reason)
   const revisionLength = Array.from([...chips, note.trim()].filter(Boolean).join(' · ')).length
   const approveHelp = pending ? 'Saving your review…'
     : held ? 'Clear the hold to enable Approve.'
-    : over ? `Shorten copy to ${limit.toLocaleString()} ${unit} to enable Approve.`
+    : over ? `Shorten copy to ${limit.toLocaleString('en-US')} ${unit} to enable Approve.`
     : approved ? 'Already approved — switch to another channel tab or click Ask for revision to change it.'
     : undefined
   const revisionHelp = pending ? 'Sending revision request…'
@@ -459,7 +459,7 @@ function ChannelReview({ campaign, item, review, pending, error, delivery, chann
     <div className="row">
       <h3 id="campaign-draft">Agent draft{item.draft_version > 1 ? ` · v${item.draft_version}` : ''}</h3>
       <div className="inline campaign-count muted">
-        {limit !== undefined ? `${count.toLocaleString()} / ${limit.toLocaleString()}${isX ? ` ${unit}` : ''}` : `${count} characters`}
+        {limit !== undefined ? `${count.toLocaleString('en-US')} / ${limit.toLocaleString('en-US')}${isX ? ` ${unit}` : ''}` : `${count} characters`}
         {over && <span className="badge" data-tone="warning">Over limit</span>}
       </div>
     </div>
