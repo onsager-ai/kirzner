@@ -108,8 +108,8 @@ fn sqlite_options(url: &str, read_only: bool) -> Result<(SqliteConnectOptions, u
         if path.as_os_str().is_empty() {
             return Err(StorageError::CredentialDatabase(Error::Database));
         }
-        let path =
-            fs::absolute(path).map_err(|_| StorageError::CredentialDatabase(Error::Database))?;
+        let path = std::path::absolute(path)
+            .map_err(|_| StorageError::CredentialDatabase(Error::Database))?;
         Database::prepare_file(&path, !read_only).map_err(StorageError::CredentialDatabase)?;
         Ok((options.filename(path).create_if_missing(false), 4))
     }
