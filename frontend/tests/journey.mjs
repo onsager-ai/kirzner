@@ -1416,7 +1416,8 @@ async function verifyCampaignJourney(browser, safari) {
         await bluesky.getByText('No changes since the saved copy.', { exact: true }).waitFor()
 
         const overLimit = await selectCampaignChannel(page, width, 'x', 'X')
-        await overLimit.getByText('282 / 280 weighted characters', { exact: true }).waitFor()
+        await overLimit.locator('.campaign-count-value').getByText('282 / 280 weighted characters', { exact: true }).waitFor()
+        await overLimit.getByText('Over limit', { exact: true }).waitFor()
         await overLimit.getByText('Shorten copy to 280 weighted characters to enable Approve.', { exact: true }).waitFor()
         assert.equal(await overLimit.getByRole('button', { name: 'Approve', exact: true }).isDisabled(), true)
 
@@ -1615,9 +1616,11 @@ async function verifyCampaignJourney(browser, safari) {
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 })
         await visit(page, '/campaigns?campaign=synthetic-secondary&channel=x', 'Campaigns', origin)
+        await selectCampaignPost(page, width, 'post-1')
+        await page.locator('.campaign-post').getByRole('heading', { name: 'SYNTHETIC · Campaign post 1', exact: true }).waitFor()
         const premium = page.getByRole('region', { name: 'X review', exact: true })
         await premium.getByText(/X Premium long post$/).waitFor()
-        await premium.getByText('282 / 25,000 weighted characters', { exact: true }).waitFor()
+        await premium.locator('.campaign-count-value').getByText('282 / 25,000 weighted characters', { exact: true }).waitFor()
         await assertLayout(page, width, 'light')
         const approvePremium = premium.getByRole('button', { name: 'Approve', exact: true })
         assert.equal(await approvePremium.isEnabled(), true)

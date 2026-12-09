@@ -459,7 +459,7 @@ function ChannelReview({ campaign, item, review, pending, error, delivery, chann
     <div className="row">
       <h3 id="campaign-draft">Agent draft{item.draft_version > 1 ? ` · v${item.draft_version}` : ''}</h3>
       <div className="inline campaign-count muted">
-        {limit !== undefined ? `${count.toLocaleString('en-US')} / ${limit.toLocaleString('en-US')}${isX ? ` ${unit}` : ''}` : `${count} characters`}
+        <span className="campaign-count-value">{limit !== undefined ? `${count.toLocaleString('en-US')} / ${limit.toLocaleString('en-US')}${isX ? ` ${unit}` : ''}` : `${count} characters`}</span>
         {over && <span className="badge" data-tone="warning">Over limit</span>}
       </div>
     </div>
