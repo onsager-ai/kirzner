@@ -62,6 +62,7 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish x --credential <id> --post <publication.json> [--approval-hash <sha256>]\n  \
     kirzner publish x --campaign <slug> --post <post-slug> [--credential <id>] \
     [--allow-draft] [--allow-held] [--reply-to <tweet-id>] [--approval-hash <sha256>]\n  \
+    kirzner publish approved-x-article <handoff.json> <trust.json> <member.json> <state-dir>\n  \
     kirzner publish bluesky --campaign <slug> --post <post-slug> [--credential <id>] \
     [--allow-draft] [--allow-held] [--approval-hash <sha256>]\n  \
     kirzner publish bluesky --reply-to <parent-at-uri> --reply-cid <parent-cid> \
@@ -415,6 +416,36 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         std::env::var_os("XDG_DATA_HOME"),
         std::env::var_os("HOME"),
     );
+    #[cfg(unix)]
+    if let [group, verb, paths @ ..] = args.as_slice()
+        && group == "publish"
+        && verb == "approved-x-article"
+    {
+        use x::signed_articles::{Error, Publisher};
+        let result = match paths {
+            [handoff, config, member, state_dir] => {
+                match Publisher::from_files(
+                    Path::new(config),
+                    Path::new(member),
+                    Path::new(state_dir),
+                ) {
+                    Ok(publisher) => publisher.publish(Path::new(handoff)).await,
+                    Err(error) => Err(error),
+                }
+            }
+            _ => Err(Error::PublishFailed),
+        };
+        return Ok(match result {
+            Ok(url) => {
+                println!("{url}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        });
+    }
     if let [group, rest @ ..] = args.as_slice()
         && group == "campaign-track"
     {

@@ -1,6 +1,8 @@
 //! X API v2 user OAuth, hash-approved publishing, and owned post metrics.
 mod articles;
 mod publish;
+#[cfg(unix)]
+pub mod signed_articles;
 
 pub use articles::{Article, ArticlePublishError, ArticleReceipt, DraftContent};
 pub use publish::{Image, Post, Publication, PublishError, Receipt, approval_hash};
