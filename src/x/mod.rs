@@ -1,6 +1,8 @@
 //! X API v2 user OAuth, hash-approved publishing, and owned post metrics.
+mod articles;
 mod publish;
 
+pub use articles::{Article, ArticlePublishError, ArticleReceipt, DraftContent};
 pub use publish::{Image, Post, Publication, PublishError, Receipt, approval_hash};
 pub(crate) use publish::{text_limit, weighted_text_length};
 
@@ -9,7 +11,7 @@ use crate::{
     credentials::{Error, Payload, providers::check_status, timestamp},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use reqwest::{Client, RequestBuilder, Response};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::{
     Deserialize,
     de::{DeserializeOwned, IgnoredAny},
@@ -352,6 +354,19 @@ async fn send(request: RequestBuilder) -> Result<Response, Error> {
         .map_err(|_| Error::ProviderUnavailable)?;
     check_status(response.status())?;
     Ok(response)
+}
+
+async fn write_json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, Error> {
+    let response = request.send().await.map_err(|_| Error::XPublishUnknown)?;
+    let status = response.status();
+    if status.is_server_error() || status.is_redirection() || status == StatusCode::REQUEST_TIMEOUT
+    {
+        return Err(Error::XPublishUnknown);
+    }
+    check_status(status)?;
+    response_json(response, 64 * 1024)
+        .await
+        .map_err(|_| Error::XPublishUnknown)
 }
 
 async fn response_json<T: DeserializeOwned>(response: Response, limit: usize) -> Result<T, Error> {

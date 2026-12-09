@@ -486,7 +486,8 @@ ID before saving an encrypted member credential. The response is
 encrypted version replacement when it expires or has five minutes or less
 remaining.
 
-New X authorizations request the `media` scope for media uploads.
+New X authorizations request the `media` scope for media uploads. If you
+connected X before this scope was added, reconnect the account to grant it.
 
 Prepare a JSON document with ordered `posts` and an optional
 `reply_to_tweet_id` for the first post. Each post has `text` and optional
@@ -549,6 +550,16 @@ member credential is configured. Use `--platform x` to collect only X.
 It fetches account counters and public metrics for confirmed post IDs saved by
 this publisher. These are Pay-Per-Use reads. Reply and post bodies are not
 persisted. Read the snapshots through `/api/monitoring/summary`.
+
+### Publish an X Article from Rust
+
+Use `X::article_approval_hash` and `X::publish_article` with a title,
+X DraftJS content state, and an optional previously uploaded
+`tweet_image` cover ID. Approval binds the exact draft JSON to the X API
+origin and the member credential. A successful call returns the draft and
+published post IDs. If the outcome is unknown, check X before trying again.
+A publish error includes the draft ID when X confirmed it. The adapter has
+synthetic loopback coverage. See [X Articles API](https://docs.x.com/x-api/articles/introduction).
 
 ### Publish a staged Bluesky post
 

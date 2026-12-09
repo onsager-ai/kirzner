@@ -21,12 +21,12 @@ use kirzner::{
         providers::LiveVerifier,
     },
     monitoring::{Collector, Platforms},
-    x::{self, Image, Post, Publication, X},
+    x::{self, Article, DraftContent, Image, Post, Publication, X},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     ffi::OsString,
     path::PathBuf,
     sync::{
@@ -144,6 +144,8 @@ struct Mock {
     challenge: Mutex<String>,
     calls: Mutex<Vec<String>>,
     posts: Mutex<Vec<Value>>,
+    article_drafts: Mutex<Vec<Vec<u8>>>,
+    article_responses: Mutex<VecDeque<(StatusCode, Value)>>,
     chunks: Mutex<Vec<Vec<u8>>>,
     alts: Mutex<Vec<String>>,
     profile_id: Mutex<String>,
@@ -201,6 +203,8 @@ impl Fixture {
             challenge: Mutex::default(),
             calls: Mutex::default(),
             posts: Mutex::default(),
+            article_drafts: Mutex::default(),
+            article_responses: Mutex::default(),
             chunks: Mutex::default(),
             alts: Mutex::default(),
             profile_id: Mutex::new(OWNER_ID.into()),
@@ -542,6 +546,19 @@ async fn upstream(State(state): State<Arc<Mock>>, request: Request) -> Response 
                     .to_string(),
             );
             axum::Json(json!({"data":{"id":"555"}})).into_response()
+        }
+        (Method::POST, "/2/articles/draft") => {
+            assert!(query.is_empty());
+            assert_eq!(parts.headers[header::CONTENT_TYPE], "application/json");
+            state.article_drafts.lock().unwrap().push(body.to_vec());
+            let (status, response) = state.article_responses.lock().unwrap().pop_front().unwrap();
+            (status, axum::Json(response)).into_response()
+        }
+        (Method::POST, "/2/articles/777/publish") => {
+            assert!(query.is_empty());
+            assert!(body.is_empty());
+            let (status, response) = state.article_responses.lock().unwrap().pop_front().unwrap();
+            (status, axum::Json(response)).into_response()
         }
         (Method::POST, "/2/tweets") => {
             let mut posts = state.posts.lock().unwrap();
@@ -1115,6 +1132,144 @@ async fn invalid_receipts_and_untrusted_redirects_stop_publishing() {
         )
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn article_publishing_binds_approval_and_sends_the_exact_draft() {
+    let _oauth_env = configure_oauth_env();
+    let f = Fixture::new().await;
+    let member = f.connect().await;
+    f.mock.calls.lock().unwrap().clear();
+    let article = synthetic_article();
+    let hash = f.x.article_approval_hash(&member, &article).unwrap();
+    let mut changed = synthetic_article();
+    let other_member = "11556d01-c892-42c5-85fd-2fe6be9ddf41";
+    let other_origin = X::loopback(f.mock.browser.clone(), f.mock.browser.clone()).unwrap();
+    let wrong_hashes = [
+        f.x.article_approval_hash(other_member, &article).unwrap(),
+        other_origin
+            .article_approval_hash(&member, &article)
+            .unwrap(),
+        {
+            changed.cover_media_id = Some("556".into());
+            f.x.article_approval_hash(&member, &changed).unwrap()
+        },
+        {
+            changed.cover_media_id = None;
+            f.x.article_approval_hash(&member, &changed).unwrap()
+        },
+        {
+            changed.cover_media_id = Some("555".into());
+            changed.content_state.blocks[0]["text"] = json!("Changed body");
+            f.x.article_approval_hash(&member, &changed).unwrap()
+        },
+    ];
+    for wrong_hash in wrong_hashes {
+        let error =
+            f.x.publish_article(&f.store, &f.actor, &member, &article, &wrong_hash)
+                .await
+                .unwrap_err();
+        assert_eq!(error.source, Error::XApprovalMismatch);
+        assert_eq!(error.confirmed_article_id, None);
+        assert_eq!(error.confirmed_post_id, None);
+    }
+    assert!(f.mock.calls.lock().unwrap().is_empty());
+
+    f.mock.article_responses.lock().unwrap().extend([
+        draft_created(),
+        (StatusCode::OK, json!({"data":{"post_id":"888"}})),
+    ]);
+    let receipt =
+        f.x.publish_article(&f.store, &f.actor, &member, &article, &hash)
+            .await
+            .unwrap();
+    assert_eq!(receipt.article_id, "777");
+    assert_eq!(receipt.post_id, "888");
+    assert_eq!(receipt.approval_hash, hash);
+    assert_eq!(
+        *f.mock.calls.lock().unwrap(),
+        ["POST /2/articles/draft", "POST /2/articles/777/publish"]
+    );
+    let expected = json!({
+        "title": "Synthetic article",
+        "content_state": {"blocks":[{"text":"Synthetic body","type":"unstyled"}],"entities":[]},
+        "cover_media": {"media_category":"tweet_image","media_id":"555"}
+    });
+    assert_eq!(
+        *f.mock.article_drafts.lock().unwrap(),
+        [serde_json::to_vec(&expected).unwrap()]
+    );
+    f.assert_audit_pair(&member, "publish.post", "ok").await;
+}
+
+#[tokio::test]
+async fn article_failures_stop_and_preserve_confirmed_identifiers() {
+    let _oauth_env = configure_oauth_env();
+    let f = Fixture::new().await;
+    let member = f.connect().await;
+    let mut article = synthetic_article();
+    article.cover_media_id = None;
+    let hash = f.x.article_approval_hash(&member, &article).unwrap();
+    for (responses, confirmed_draft) in [
+        (vec![(StatusCode::BAD_GATEWAY, json!({}))], None),
+        (
+            vec![(StatusCode::CREATED, json!({"data":{"id":"../777"}}))],
+            None,
+        ),
+        (
+            vec![draft_created(), (StatusCode::BAD_GATEWAY, json!({}))],
+            Some("777"),
+        ),
+        (
+            vec![
+                draft_created(),
+                (StatusCode::OK, json!({"data":{"post_id":ACCESS}})),
+            ],
+            Some("777"),
+        ),
+    ] {
+        f.mock.calls.lock().unwrap().clear();
+        f.mock.article_responses.lock().unwrap().extend(responses);
+        let error =
+            f.x.publish_article(&f.store, &f.actor, &member, &article, &hash)
+                .await
+                .unwrap_err();
+        assert_eq!(error.source, Error::XPublishUnknown);
+        assert_eq!(error.confirmed_article_id.as_deref(), confirmed_draft);
+        assert_eq!(error.confirmed_post_id, None);
+        let mut calls = vec!["POST /2/articles/draft"];
+        if confirmed_draft.is_some() {
+            calls.push("POST /2/articles/777/publish");
+            assert!(error.to_string().contains("777"));
+        }
+        assert_eq!(*f.mock.calls.lock().unwrap(), calls);
+        assert!(error.to_string().contains("outcome is unknown"));
+        assert!(!error.to_string().contains(ACCESS));
+    }
+    let drafts = f.mock.article_drafts.lock().unwrap();
+    assert_eq!(drafts.len(), 4);
+    assert!(drafts.iter().all(|draft| {
+        let body: Value = serde_json::from_slice(draft).unwrap();
+        body.get("cover_media").is_none()
+    }));
+}
+
+fn synthetic_article() -> Article {
+    Article {
+        title: "Synthetic article".into(),
+        content_state: DraftContent {
+            blocks: vec![json!({"text":"Synthetic body","type":"unstyled"})],
+            entities: vec![],
+        },
+        cover_media_id: Some("555".into()),
+    }
+}
+
+fn draft_created() -> (StatusCode, Value) {
+    (
+        StatusCode::CREATED,
+        json!({"data":{"id":"777","title":"Synthetic article"}}),
+    )
 }
 
 #[tokio::test]
