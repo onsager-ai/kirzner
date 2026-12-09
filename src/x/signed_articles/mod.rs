@@ -19,7 +19,11 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+
 use zeroize::Zeroizing;
+
+/// Maximum local signed handoff envelope size, including base64 encoded body data.
+const MAX_HANDOFF_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
@@ -131,10 +135,17 @@ impl Publisher {
         handoff_path: &Path,
         now: impl FnOnce() -> i64,
     ) -> Result<String, Error> {
+        let mut file = open_regular(handoff_path).map_err(|_| Error::ApprovalInvalid)?;
+        if file.metadata().map_err(|_| Error::ApprovalInvalid)?.len() > MAX_HANDOFF_BYTES {
+            return Err(Error::ApprovalInvalid);
+        }
         let mut bytes = Vec::new();
-        open_regular(handoff_path)
-            .and_then(|mut file| file.read_to_end(&mut bytes))
+        file.take(MAX_HANDOFF_BYTES + 1)
+            .read_to_end(&mut bytes)
             .map_err(|_| Error::ApprovalInvalid)?;
+        if bytes.len() as u64 > MAX_HANDOFF_BYTES {
+            return Err(Error::ApprovalInvalid);
+        }
         let filename_id = handoff_path
             .file_name()
             .and_then(|name| name.to_str())

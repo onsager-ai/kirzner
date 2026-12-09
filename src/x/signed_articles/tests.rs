@@ -90,6 +90,7 @@ struct Call {
 
 enum Reply {
     Json(u16, Value),
+    Redirect,
     Disconnect,
     Wait,
 }
@@ -168,6 +169,13 @@ impl Stub {
                         );
                         stream.write_all(headers.as_bytes()).await.unwrap();
                         stream.write_all(&body).await.unwrap();
+                        stream.shutdown().await.unwrap();
+                    }
+                    Reply::Redirect => {
+                        stream
+                            .write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .await
+                            .unwrap();
                         stream.shutdown().await.unwrap();
                     }
                     Reply::Disconnect => {}
@@ -400,6 +408,68 @@ async fn rejected_and_ambiguous_writes_preserve_the_draft() {
         assert_eq!(workspace.record(), record);
         stub.assert_no_calls();
     }
+}
+
+#[tokio::test]
+async fn redirects_make_signed_writes_uncertain_without_resending() {
+    let fixture = fixture();
+
+    let workspace = Workspace::new();
+    let mut stub = Stub::new(&workspace, vec![Reply::Redirect]).await;
+    let publisher = stub.publisher(&fixture, &workspace);
+    let path = workspace.handoff(&fixture["handoff"]);
+    assert_eq!(
+        publisher.publish_with_clock(&path, || NOW).await,
+        Err(Error::PublishUncertain)
+    );
+    assert_eq!(
+        stub.calls.try_recv().unwrap().line,
+        "POST /2/articles/draft HTTP/1.1"
+    );
+    stub.assert_no_calls();
+    assert_eq!(workspace.record()["state"], "uncertain");
+    assert!(workspace.record()["draft_id"].is_null());
+
+    let workspace = Workspace::new();
+    let mut stub = Stub::new(
+        &workspace,
+        vec![success_reply(&fixture, 0), Reply::Redirect],
+    )
+    .await;
+    let publisher = stub.publisher(&fixture, &workspace);
+    let path = workspace.handoff(&fixture["handoff"]);
+    assert_eq!(
+        publisher.publish_with_clock(&path, || NOW).await,
+        Err(Error::PublishUncertain)
+    );
+    assert_eq!(
+        stub.calls.try_recv().unwrap().line,
+        "POST /2/articles/draft HTTP/1.1"
+    );
+    assert_eq!(
+        stub.calls.try_recv().unwrap().line,
+        "POST /2/articles/777/publish HTTP/1.1"
+    );
+    stub.assert_no_calls();
+    assert_eq!(workspace.record()["state"], "uncertain");
+    assert_eq!(workspace.record()["draft_id"], "777");
+    assert!(workspace.record()["post_id"].is_null());
+}
+
+#[tokio::test]
+async fn oversized_handoff_is_rejected_before_claim_or_x_request() {
+    let fixture = fixture();
+    let workspace = Workspace::new();
+    let mut stub = Stub::new(&workspace, vec![]).await;
+    let publisher = stub.publisher(&fixture, &workspace);
+    let path = workspace.handoff(&fixture["handoff"]);
+    fs::write(&path, vec![b' '; (MAX_HANDOFF_BYTES + 1) as usize]).unwrap();
+    assert_eq!(
+        publisher.publish_with_clock(&path, || NOW).await,
+        Err(Error::ApprovalInvalid)
+    );
+    assert_eq!(fs::read_dir(workspace.claims()).unwrap().count(), 0);
+    stub.assert_no_calls();
 }
 
 #[tokio::test]
