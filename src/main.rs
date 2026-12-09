@@ -520,10 +520,7 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
         }
         let store = open_business_store(&data).await?;
-        let credentials = store
-            .credential_database()
-            .open(key_files.load()?)
-            .await?;
+        let credentials = store.credential_database().open(key_files.load()?).await?;
         let collected = Collector::live()?
             .collect(
                 &store,
@@ -659,10 +656,7 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     return Err(usage().into());
                 }
                 let store = open_business_store(&data).await?;
-                let store = store
-                    .credential_database()
-                    .open(key_files.load()?)
-                    .await?;
+                let store = store.credential_database().open(key_files.load()?).await?;
                 let results = campaign::run_campaign_with_credentials(
                     &std::env::current_dir()?,
                     text(file)?,
