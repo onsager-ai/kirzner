@@ -214,6 +214,7 @@ struct PreflightItem {
     mode: String,
     status: String,
     copy_text: String,
+    long_post: bool,
     alt_text: String,
     assets_json: String,
     notes: String,
@@ -278,18 +279,11 @@ impl PreflightItem {
         }
         let (length, limit, unit) = match self.channel.as_str() {
             "bluesky" => (self.copy_text.graphemes(true).count(), 300, "graphemes"),
-            "x" => {
-                // Use the same Unicode weights as x::publish::within_text_limit.
-                let weight = self
-                    .copy_text
-                    .chars()
-                    .map(|ch| match ch as u32 {
-                        0..=0x10ff | 0x2000..=0x200d | 0x2010..=0x201f | 0x2032..=0x2037 => 1,
-                        _ => 2,
-                    })
-                    .sum::<usize>();
-                (weight, 280, "weighted characters")
-            }
+            "x" => (
+                crate::x::weighted_text_length(&self.copy_text),
+                crate::x::text_limit(self.long_post),
+                "weighted characters",
+            ),
             _ => return,
         };
         if length > limit {
@@ -466,6 +460,7 @@ mod tests {
             mode: "auto".into(),
             status: status.into(),
             copy_text: "Synthetic post body".into(),
+            long_post: false,
             alt_text: String::new(),
             assets_json: "[]".into(),
             notes: String::new(),
@@ -501,6 +496,21 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].code, "body_too_many_bytes");
         assert_eq!(findings[0].severity, Severity::Error);
+    }
+
+    #[test]
+    fn x_preflight_uses_the_premium_limit_when_enabled() {
+        let mut item = item("x", "approved");
+        item.long_post = true;
+        item.copy_text = "界".repeat(12_500);
+        let mut findings = Vec::new();
+        item.check_copy(&mut findings);
+        assert!(findings.is_empty());
+
+        item.copy_text.push('a');
+        item.check_copy(&mut findings);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].code, "body_too_long");
     }
 
     #[test]

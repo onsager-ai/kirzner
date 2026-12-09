@@ -144,6 +144,7 @@ struct StagedItem {
     campaign_id: String,
     post_id: String,
     copy_text: String,
+    long_post: bool,
     assets_json: String,
     status: String,
     notes: String,
@@ -195,6 +196,7 @@ impl StagedItem {
                     images,
                 }],
                 reply_to_tweet_id,
+                long_post: self.long_post,
             },
         })
     }
@@ -232,6 +234,7 @@ mod tests {
                 campaign_id: "campaign-id".into(),
                 post_id: "post-id".into(),
                 copy_text: copy.into(),
+                long_post: false,
                 assets_json: "[]".into(),
                 status: status.into(),
                 notes: notes.into(),
@@ -263,6 +266,7 @@ mod tests {
             campaign_id: "campaign-id".into(),
             post_id: "post-id".into(),
             copy_text: "Copy".into(),
+            long_post: false,
             assets_json: "invalid JSON".into(),
             status: "approved".into(),
             notes: String::new(),

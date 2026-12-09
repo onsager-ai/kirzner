@@ -27,6 +27,12 @@ async fn legacy_store() -> CampaignStore {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../migrations/sqlite/0009_campaign_x_long_post.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
     CampaignStore::new(pool)
 }
 
@@ -60,6 +66,7 @@ async fn review_migration_is_additive_and_idempotent() {
     let detail = store.detail("campaign").await.unwrap();
     let old = &detail.posts[0].channels[1].state;
     assert_eq!(old.copy_text, "Synthetic X copy");
+    assert!(!old.long_post);
     assert_eq!(old.draft_version, 1);
     assert!(old.previous_copy_text.is_none());
     assert!(old.approved_copy_text.is_none());
@@ -135,7 +142,7 @@ async fn upsert_imports_posted_manifest_state_and_publication_details() {
 #[tokio::test]
 async fn review_approval_snapshots_copy_and_respects_character_limits() {
     let store = store().await;
-    for (channel, limit) in [("x", 280), ("bluesky", 300)] {
+    for (channel, limit) in [("x", 140), ("bluesky", 300)] {
         let ids = ("campaign", "post", channel);
         let over = "界".repeat(limit + 1);
         sqlx::query("UPDATE campaign_channel_items SET copy_text = ? WHERE channel = ?")
@@ -164,6 +171,58 @@ async fn review_approval_snapshots_copy_and_respects_character_limits() {
         assert_eq!(approved.approved_copy_text.as_deref(), Some(copy.as_str()));
         assert!(approved.revision_note.is_none() && approved.revision_requested_at.is_none());
     }
+}
+
+#[tokio::test]
+async fn changing_x_long_post_mode_requires_review_of_the_new_draft() {
+    let store = store().await;
+    let standard = store.transition(X, APPROVE).await.unwrap().state;
+    let dir = std::env::temp_dir().join(format!("kirzner-x-long-post-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("manifest.json");
+    let mut manifest = serde_json::json!({
+        "id":"campaign", "slug":"campaign", "title":"Synthetic campaign",
+        "start_date":"2026-12-01", "end_date":"2026-12-02",
+        "posts":[{"seq":1, "slug":"post", "title":"Synthetic post",
+            "target_date":"2026-12-01", "approval_ref":"synthetic-approval",
+            "channels":[{"channel":"x", "mode":"pack", "copy_text":"Synthetic X copy",
+                "long_post":true}]}]
+    });
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    store.upsert(&path, &dir).await.unwrap();
+    assert!(matches!(
+        store
+            .transition(
+                X,
+                Transition::Approve {
+                    draft_version: Some(standard.draft_version)
+                }
+            )
+            .await,
+        Err(Error::Conflict(_))
+    ));
+    let detail = store.detail("campaign").await.unwrap();
+    let premium = &detail.posts[0].channels[1].state;
+    assert_eq!(premium.status, "draft");
+    assert!(premium.long_post);
+
+    let channel = manifest["posts"][0]["channels"][0].as_object_mut().unwrap();
+    channel.remove("long_post");
+    channel.insert("copy_text".into(), serde_json::json!("界".repeat(12_500)));
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    store.upsert(&path, &dir).await.unwrap();
+    let approved = store.transition(X, APPROVE).await.unwrap().state;
+    assert!(approved.long_post);
+    assert_eq!(approved.status, "approved");
+
+    manifest["posts"][0]["channels"][0]["long_post"] = serde_json::json!(false);
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    store.upsert(&path, &dir).await.unwrap();
+    assert!(matches!(
+        store.transition(X, APPROVE).await,
+        Err(Error::Invalid(_))
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]

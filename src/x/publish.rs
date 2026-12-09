@@ -17,6 +17,8 @@ pub struct Publication {
     pub posts: Vec<Post>,
     #[serde(default)]
     pub reply_to_tweet_id: Option<String>,
+    #[serde(default)]
+    pub long_post: bool,
 }
 
 #[derive(Deserialize)]
@@ -107,7 +109,7 @@ struct ApprovedImage<'a> {
     alt: &'a str,
 }
 
-/// Hash all ordered posts, image bytes and alt text, the member credential and any initial parent.
+/// Hash the member, ordered posts and images, initial parent, and any Premium opt-in.
 pub fn approval_hash(credential_id: &str, publication: &Publication) -> Result<String, Error> {
     hash_publication(credential_id, publication, &inspect(publication)?)
 }
@@ -305,12 +307,16 @@ fn hash_publication(
             json!({ "text": post.text, "images": images })
         })
         .collect::<Vec<_>>();
-    let bytes = serde_json::to_vec(&json!({
+    let mut approved = json!({
         "credential_id": credential_id,
         "reply_to_tweet_id": publication.reply_to_tweet_id,
         "posts": posts,
-    }))
-    .map_err(|_| Error::Invalid)?;
+    });
+    // Standard publications keep their original approval hashes.
+    if publication.long_post {
+        approved["long_post"] = json!(true);
+    }
+    let bytes = serde_json::to_vec(&approved).map_err(|_| Error::Invalid)?;
     let mut hash = Sha256::new();
     hash.update(b"kirzner.x.publication.v1\0");
     hash.update(bytes);
@@ -331,7 +337,7 @@ fn inspect(publication: &Publication) -> Result<Vec<Vec<ApprovedImage<'_>>>, Err
         .iter()
         .map(|post| {
             if post.text.trim().is_empty()
-                || !within_text_limit(&post.text)
+                || weighted_text_length(&post.text) > text_limit(publication.long_post)
                 || post.text.contains('\0')
                 || post.images.len() > 4
             {
@@ -342,20 +348,18 @@ fn inspect(publication: &Publication) -> Result<Vec<Vec<ApprovedImage<'_>>>, Err
         .collect()
 }
 
-// Count X's single-weight ranges, charging double for other code points.
+pub(crate) fn text_limit(long_post: bool) -> usize {
+    if long_post { 25_000 } else { 280 }
+}
+
 // This conservative count does not credit URL shortening or emoji sequence collapsing.
-fn within_text_limit(text: &str) -> bool {
-    let mut weight = 0;
-    for c in text.chars() {
-        weight += match c as u32 {
+pub(crate) fn weighted_text_length(text: &str) -> usize {
+    text.chars()
+        .map(|c| match c as u32 {
             0..=0x10ff | 0x2000..=0x200d | 0x2010..=0x201f | 0x2032..=0x2037 => 1,
             _ => 2,
-        };
-        if weight > 280 {
-            return false;
-        }
-    }
-    true
+        })
+        .sum()
 }
 
 fn inspect_image(image: &Image) -> Result<ApprovedImage<'_>, Error> {

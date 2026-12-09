@@ -98,6 +98,7 @@ struct ChannelState {
     mode: String,
     status: String,
     copy_text: String,
+    long_post: bool,
     previous_copy_text: Option<String>,
     approved_copy_text: Option<String>,
     draft_version: i64,
@@ -338,9 +339,16 @@ impl CampaignStore {
                 {
                     continue;
                 }
+                let long_post = input
+                    .long_post
+                    .unwrap_or_else(|| existing.as_ref().is_some_and(|item| item.long_post));
                 let status = match &existing {
                     _ if input.status == "posted" => "posted",
-                    Some(item) if item.copy_text == input.copy_text => item.status.as_str(),
+                    Some(item)
+                        if item.copy_text == input.copy_text && item.long_post == long_post =>
+                    {
+                        item.status.as_str()
+                    }
                     Some(item) if item.status == "approved" || item.revision_note.is_some() => {
                         "draft"
                     }
@@ -377,14 +385,14 @@ impl CampaignStore {
                 sqlx::query(
                     "INSERT INTO campaign_channel_items (campaign_id, post_id, channel, id, lang, mode, status,
                      copy_text, tags_json, target_url, alt_text, assets_json, posted_url, posted_at,
-                     owner_steps, pack_steps, notes, approved_copy_text)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     owner_steps, pack_steps, notes, approved_copy_text, long_post)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT(campaign_id, post_id, channel) DO UPDATE SET
                          previous_copy_text = CASE WHEN copy_text <> excluded.copy_text THEN copy_text ELSE previous_copy_text END,
-                         draft_version = draft_version + (copy_text <> excluded.copy_text),
-                         revision_note = CASE WHEN copy_text = excluded.copy_text THEN revision_note END,
-                         revision_requested_at = CASE WHEN copy_text = excluded.copy_text THEN revision_requested_at END,
-                         mode = excluded.mode, status = excluded.status, copy_text = excluded.copy_text,
+                         draft_version = draft_version + (copy_text <> excluded.copy_text OR long_post <> excluded.long_post),
+                         revision_note = CASE WHEN copy_text = excluded.copy_text AND long_post = excluded.long_post THEN revision_note END,
+                         revision_requested_at = CASE WHEN copy_text = excluded.copy_text AND long_post = excluded.long_post THEN revision_requested_at END,
+                         mode = excluded.mode, status = excluded.status, copy_text = excluded.copy_text, long_post = excluded.long_post,
                          tags_json = excluded.tags_json, target_url = excluded.target_url,
                          alt_text = excluded.alt_text, assets_json = excluded.assets_json,
                          posted_url = excluded.posted_url, posted_at = excluded.posted_at,
@@ -411,6 +419,7 @@ impl CampaignStore {
                 .bind(i64::from(pack_steps))
                 .bind(&input.notes)
                 .bind((status == "approved").then_some(input.copy_text.as_str()))
+                .bind(long_post)
                 .execute(&mut *tx)
                 .await?;
                 if posted {
@@ -663,22 +672,26 @@ impl CampaignStore {
             Transition::Approve { draft_version } => {
                 if draft_version.is_some_and(|version| version != item.draft_version) {
                     return Err(Error::Conflict(
-                        "Copy changed. Review the latest draft before approving.",
+                        "Draft changed. Review the latest version before approving.",
                     ));
                 }
                 if item.hold_reason.is_some() {
                     return Err(Error::Conflict("Clear the hold before approving"));
                 }
-                let limit = match channel {
-                    "bluesky" => Some(300),
-                    "x" => Some(280),
+                let length_and_limit = match channel {
+                    "bluesky" => Some((item.copy_text.chars().count(), 300, "characters")),
+                    "x" => Some((
+                        crate::x::weighted_text_length(&item.copy_text),
+                        crate::x::text_limit(item.long_post),
+                        "weighted characters",
+                    )),
                     _ => None,
                 };
-                if let Some(limit) = limit
-                    && item.copy_text.chars().count() > limit
+                if let Some((length, limit, unit)) = length_and_limit
+                    && length > limit
                 {
                     return Err(Error::invalid(format!(
-                        "Copy exceeds the {limit}-character limit"
+                        "Copy exceeds the limit of {limit} {unit}"
                     )));
                 }
                 item.status = "approved".into();

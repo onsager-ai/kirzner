@@ -276,7 +276,7 @@ impl Fixture {
         assert_eq!(params["redirect_uri"], REDIRECT_URI);
         assert_eq!(
             params["scope"],
-            "tweet.read tweet.write users.read media.write offline.access"
+            "tweet.read tweet.write users.read media offline.access"
         );
         assert_eq!(params["code_challenge_method"], "S256");
         assert!(!params.contains_key("code_verifier"));
@@ -751,7 +751,68 @@ fn publication(text: &str) -> Publication {
             images: vec![],
         }],
         reply_to_tweet_id: None,
+        long_post: false,
     }
+}
+
+#[test]
+fn premium_publications_validate_weighted_lengths() {
+    let member = "11556d01-c892-42c5-85fd-2fe6be9ddf41";
+    let cases = [
+        ("a".repeat(281), true),
+        ("a".repeat(25_000), true),
+        ("a".repeat(25_001), false),
+        ("界".repeat(12_500), true),
+        (format!("{}a", "界".repeat(12_500)), false),
+    ];
+    for (text, valid) in cases {
+        let mut work = publication(&text);
+        work.long_post = true;
+        assert_eq!(x::approval_hash(member, &work).is_ok(), valid);
+    }
+}
+
+#[test]
+fn approval_hash_binds_premium_opt_in_and_preserves_standard_hashes() {
+    let member = "11556d01-c892-42c5-85fd-2fe6be9ddf41";
+    let mut document = json!({ "posts": [{ "text": "Post" }] });
+    let standard: Publication = serde_json::from_value(document.clone()).unwrap();
+    let original = "dd277a3281b7a6a2aa5981e67a68b06aea6fd90862f29195757a41e8fd424b21";
+    assert!(!standard.long_post);
+    assert_eq!(x::approval_hash(member, &standard).unwrap(), original);
+    document["long_post"] = json!(false);
+    let explicit_standard: Publication = serde_json::from_value(document.clone()).unwrap();
+    assert_eq!(
+        x::approval_hash(member, &explicit_standard).unwrap(),
+        original
+    );
+    document["long_post"] = json!(true);
+    let premium: Publication = serde_json::from_value(document).unwrap();
+    assert!(premium.long_post);
+    assert_ne!(x::approval_hash(member, &premium).unwrap(), original);
+}
+
+#[test]
+fn cli_reviews_premium_publication_json() {
+    let scratch = Scratch::new();
+    let member = "11556d01-c892-42c5-85fd-2fe6be9ddf41";
+    let path = scratch.0.join("publication.json");
+    let mut document = json!({ "posts": [{ "text": "界".repeat(141) }] });
+    let run = |document: &Value| {
+        std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
+        std::process::Command::new(env!("CARGO_BIN_EXE_kirzner"))
+            .env("KIRZNER_DATA_DIR", &scratch.0)
+            .args(["publish", "x", "--credential", member, "--post"])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    assert!(!run(&document).status.success());
+    document["long_post"] = json!(true);
+    let reviewed = run(&document);
+    assert!(reviewed.status.success(), "{:?}", reviewed.stderr);
+    let expected = x::approval_hash(member, &serde_json::from_value(document).unwrap()).unwrap();
+    assert_eq!(String::from_utf8(reviewed.stdout).unwrap().trim(), expected);
 }
 
 #[test]
@@ -1092,7 +1153,7 @@ async fn campaign_publishing_selects_only_x_members() {
     assert_ne!(select(None).await.unwrap(), first);
 }
 
-async fn stage_x_campaign(f: &Fixture, status: &str) {
+async fn stage_x_campaign(f: &Fixture, status: &str, long_post: bool) {
     let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC").unwrap();
     std::fs::write(f._scratch.0.join("image.png"), png).unwrap();
     let manifest = f._scratch.0.join("campaign.json");
@@ -1105,6 +1166,10 @@ async fn stage_x_campaign(f: &Fixture, status: &str) {
         if channel == "x" {
             item["status"] = json!(status);
             item["assets"] = json!([{"path": "image.png", "alt_text": "One synthetic pixel"}]);
+            if long_post {
+                item["long_post"] = json!(true);
+                item["copy_text"] = json!("界".repeat(141));
+            }
         }
         item
     });
@@ -1135,7 +1200,7 @@ async fn campaign_publish_checks_approval_and_records_the_confirmed_url() {
     let f = Fixture::new().await;
     let member = f.connect().await;
     f.mock.calls.lock().unwrap().clear();
-    stage_x_campaign(&f, "draft").await;
+    stage_x_campaign(&f, "draft", true).await;
     let campaigns = f.business.campaign_store();
     let resolve = || {
         campaigns.resolve_x_post(
@@ -1156,6 +1221,7 @@ async fn campaign_publish_checks_approval_and_records_the_confirmed_url() {
         .fetch_one(&sql)
     };
     let post = resolve().await.unwrap();
+    assert!(post.publication().long_post);
     assert!(post.publication().posts[0].images[0].path.is_absolute());
     let hash = x::approval_hash(&member, post.publication()).unwrap();
     let error = campaigns
@@ -1185,7 +1251,7 @@ async fn campaign_publish_checks_approval_and_records_the_confirmed_url() {
     assert_eq!(
         f.mock.posts.lock().unwrap().as_slice(),
         [json!({
-            "text": "Synthetic x copy", "reply": {"in_reply_to_tweet_id": "99"},
+            "text": "界".repeat(141), "reply": {"in_reply_to_tweet_id": "99"},
             "media": {"media_ids": ["555"]},
         })]
     );
@@ -1208,7 +1274,7 @@ async fn campaign_publish_keeps_the_receipt_when_recording_fails() {
     let _oauth_env = configure_oauth_env();
     let f = Fixture::new().await;
     let member = f.connect().await;
-    stage_x_campaign(&f, "approved").await;
+    stage_x_campaign(&f, "approved", false).await;
     let sql = sqlx::SqlitePool::connect(&f._scratch.url()).await.unwrap();
     sqlx::query(
         "CREATE TRIGGER reject_x_record BEFORE UPDATE ON campaign_channel_items
