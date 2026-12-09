@@ -203,14 +203,22 @@ fn parse_request_host(value: &str) -> Option<RequestHost> {
 }
 
 pub fn router_with_allowed_origins(
-    mut state: AppState,
+    state: AppState,
     frontend: PathBuf,
     allowed_origins: Vec<AllowedOrigin>,
 ) -> Router {
+    router_with_credentials(state, frontend, allowed_origins, None)
+}
+
+pub fn router_with_credentials(
+    mut state: AppState,
+    frontend: PathBuf,
+    allowed_origins: Vec<AllowedOrigin>,
+    credential_store: Option<credentials::Store>,
+) -> Router {
     state.frontend_dir = frontend;
     let database = state.store.credential_database();
-    let credential_routes =
-        credentials::http::environment_router(database.clone(), credentials::http::live_verifier());
+    let credential_routes = credentials::http::live_router(database.clone(), credential_store);
     let public_assets = [
         (
             "manifest.webmanifest",

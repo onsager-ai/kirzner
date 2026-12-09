@@ -442,11 +442,18 @@ async fn imported_bindings_are_idempotent_and_audit_is_append_only() {
                 .contains("credential_audit_log is append-only")
         );
     }
+    let key = scratch.0.join("master-key");
+    std::fs::write(&key, OLD).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_kirzner"))
-        .args(["credentials", "import-env"])
+        .args(["credentials", "import-env", "--master-key-file"])
+        .arg(key)
         .env("KIRZNER_DATA_DIR", &scratch.0)
-        .env("KIRZNER_MASTER_KEY", OLD)
-        .env_remove("KIRZNER_MASTER_KEY_PREVIOUS")
         .env_remove("BLUESKY_HANDLE")
         .env("BLUESKY_APP_PASSWORD", LOGIN_SECRET)
         .env("GITHUB_TOKEN", TOKEN)
@@ -664,7 +671,7 @@ async fn credential_routes_enforce_scope_and_sanitize_all_responses() {
             .0,
         StatusCode::FORBIDDEN
     );
-    // Production wiring still authorizes the credential boundary before loading any key.
+    // The credential boundary requires authorization even on a server without keys.
     let production = kirzner::router(AppState::new(db, PathBuf::new()), PathBuf::new());
     assert_eq!(
         call(&production, "GET", base, None, None).await.0,
@@ -953,6 +960,16 @@ async fn migration_0005_upgrades_0004_and_x_app_survives_key_rotation() {
     sqlx::query("INSERT INTO campaigns VALUES ('old','old','Old campaign','','2026-12-01','2026-12-02','2026-12-01')")
         .execute(&pool).await.unwrap();
     pool.close().await;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(
+            scratch.0.join("kirzner.sqlite3"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
 
     let db = BusinessStore::connect(&scratch.url())
         .await

@@ -39,10 +39,12 @@ def main():
     database = args.sqlite_db or data_dir / "kirzner.sqlite3"
     archive = args.archive
     if args.action == "backup":
-        archive.mkdir(parents=True, exist_ok=False)
+        archive.mkdir(mode=0o700, parents=True, exist_ok=False)
         try:
+            backup_database = archive / "business.sqlite3"
+            backup_database.touch(mode=0o600, exist_ok=False)
             with sqlite3.connect(f"file:{database.resolve()}?mode=ro", uri=True) as source:
-                with sqlite3.connect(archive / "business.sqlite3") as destination:
+                with sqlite3.connect(backup_database) as destination:
                     source.backup(destination)
             files = data_dir / "files"
             if files.is_dir():
@@ -63,9 +65,11 @@ def main():
                 parser.error("Backup checksum/path validation failed")
         if (data_dir / "files").exists() or database.exists():
             parser.error("Restore requires a fresh data directory and absent SQLite database")
-        data_dir.mkdir(parents=True, exist_ok=True)
-        database.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(archive / "business.sqlite3", database)
+        data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        database.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (archive / "business.sqlite3").open("rb") as source:
+            with os.fdopen(os.open(database, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as destination:
+                shutil.copyfileobj(source, destination)
         if (archive / "files").is_dir():
             shutil.copytree(archive / "files", data_dir / "files")
         print(f"Restored business database and referenced files into {data_dir}.")

@@ -86,6 +86,7 @@ pub async fn publish_bluesky_reply(
     reply: BlueskyReply,
     text: &str,
     hash: &str,
+    load_keys: impl FnOnce() -> std::result::Result<credentials::crypto::Keys, credentials::Error>,
 ) -> PublishResult<BlueskyReplyReceipt> {
     if bluesky_reply_approval_hash(credential, &reply, text)
         .map_err(BlueskyCampaignPublishError::Campaign)?
@@ -104,9 +105,7 @@ pub async fn publish_bluesky_reply(
     ))
     .map_err(Error::from)?;
     let request_key = format!("sha256:{}", sha256(&request_key_json));
-    let store = database
-        .open(credentials::crypto::Keys::from_env()?)
-        .await?;
+    let store = database.open(load_keys()?).await?;
     let mut outcome = None;
     let audit = store
         .use_bluesky(
@@ -273,12 +272,11 @@ impl CampaignStore {
         credential: &credentials::Credential,
         post: BlueskyCampaignPost,
         hash: &str,
+        load_keys: impl FnOnce() -> std::result::Result<credentials::crypto::Keys, credentials::Error>,
     ) -> PublishResult<BlueskyCampaignReceipt> {
         self.publish_bluesky_with(credential, post, hash, async |post| {
             let request_key = post.request_key()?;
-            let store = database
-                .open(credentials::crypto::Keys::from_env()?)
-                .await?;
+            let store = database.open(load_keys()?).await?;
             let mut outcome = None;
             let audit = store
                 .use_bluesky(
@@ -581,6 +579,7 @@ mod tests {
             reply,
             "hello",
             "not-the-approval-hash",
+            || panic!("approval mismatch must precede key loading"),
         )
         .await
         .unwrap_err();

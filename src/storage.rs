@@ -29,6 +29,11 @@ pub enum StorageError {
     StaleRevision,
     #[error("Credential store configuration is invalid")]
     CredentialConfiguration,
+    #[cfg(unix)]
+    #[error(
+        "Cannot open credential database. Check the database path, owner, and permissions (0600)."
+    )]
+    CredentialDatabase(#[source] crate::credentials::Error),
 }
 pub type Result<T> = std::result::Result<T, StorageError>;
 
@@ -66,6 +71,52 @@ pub struct BusinessStore {
     pool: SqlitePool,
 }
 
+fn sqlite_options(url: &str, read_only: bool) -> Result<(SqliteConnectOptions, u32)> {
+    let options = SqliteConnectOptions::from_str(url)?
+        .read_only(read_only)
+        .foreign_keys(true)
+        .pragma("recursive_triggers", "ON")
+        .busy_timeout(Duration::from_secs(10));
+    let (name, query) = url.split_once('?').unwrap_or((url, ""));
+    let name = name
+        .trim_start_matches("sqlite://")
+        .trim_start_matches("sqlite:");
+    // A nested SQLite URI can resolve to a path other than SQLx's filename.
+    #[cfg(unix)]
+    if name != ":memory:"
+        && options
+            .get_filename()
+            .as_os_str()
+            .as_encoded_bytes()
+            .starts_with(b"file:")
+    {
+        return Err(StorageError::CredentialDatabase(
+            crate::credentials::Error::Database,
+        ));
+    }
+    let in_memory = name == ":memory:"
+        || url::form_urlencoded::parse(query.as_bytes())
+            .any(|(key, value)| key == "mode" && value == "memory");
+    if in_memory {
+        return Ok((options.create_if_missing(!read_only), 1));
+    }
+    #[cfg(unix)]
+    {
+        use crate::credentials::{Database, Error};
+
+        let path = options.get_filename();
+        if path.as_os_str().is_empty() {
+            return Err(StorageError::CredentialDatabase(Error::Database));
+        }
+        let path = std::path::absolute(path)
+            .map_err(|_| StorageError::CredentialDatabase(Error::Database))?;
+        Database::prepare_file(&path, !read_only).map_err(StorageError::CredentialDatabase)?;
+        Ok((options.filename(path).create_if_missing(false), 4))
+    }
+    #[cfg(not(unix))]
+    Ok((options.create_if_missing(!read_only), 4))
+}
+
 impl BusinessStore {
     pub fn credential_database(&self) -> crate::credentials::Database {
         crate::credentials::Database::new(self.pool.clone())
@@ -80,15 +131,10 @@ impl BusinessStore {
     }
 
     pub async fn connect(url: &str) -> Result<Self> {
-        let options = SqliteConnectOptions::from_str(url)?
-            .create_if_missing(true)
-            .foreign_keys(true)
-            .pragma("recursive_triggers", "ON")
-            .journal_mode(SqliteJournalMode::Wal)
-            .busy_timeout(Duration::from_secs(10));
+        let (options, max_connections) = sqlite_options(url, false)?;
         let pool = SqlitePoolOptions::new()
-            .max_connections(if url.contains(":memory:") { 1 } else { 4 })
-            .connect_with(options)
+            .max_connections(max_connections)
+            .connect_with(options.journal_mode(SqliteJournalMode::Wal))
             .await?;
         sqlx::migrate!("./migrations/sqlite").run(&pool).await?;
         crate::credentials::Database::new(pool.clone())
@@ -128,13 +174,9 @@ impl BusinessStore {
 
     /// Open an existing SQLite workspace without migrations or write access.
     pub async fn connect_readonly(url: &str) -> Result<Self> {
-        let options = SqliteConnectOptions::from_str(url)?
-            .read_only(true)
-            .foreign_keys(true)
-            .pragma("recursive_triggers", "ON")
-            .busy_timeout(Duration::from_secs(10));
+        let (options, max_connections) = sqlite_options(url, true)?;
         let pool = SqlitePoolOptions::new()
-            .max_connections(if url.contains(":memory:") { 1 } else { 4 })
+            .max_connections(max_connections)
             .connect_with(options)
             .await?;
         Ok(Self { pool })

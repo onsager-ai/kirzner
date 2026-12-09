@@ -645,6 +645,16 @@ async fn upgrade_preserves_credential_references_and_accepts_a_128_character_sub
         .await
         .unwrap();
     legacy.close().await;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(
+            scratch.0.join("kirzner.sqlite3"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
 
     let (db, store) = fixture(&scratch.db_url()).await;
     assert_eq!(
@@ -876,11 +886,18 @@ fn validates_images_text_and_approved_alt_text() {
 #[test]
 fn cli_imports_from_stdin_without_echoing_app_credentials() {
     let scratch = Scratch::new();
+    let key = scratch.0.join("master-key");
+    fs::write(&key, OLD_KEY).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let mut process = Command::new(env!("CARGO_BIN_EXE_kirzner"))
-        .args(["credentials", "import-linkedin-app"])
+        .args(["credentials", "import-linkedin-app", "--master-key-file"])
+        .arg(key)
         .env("KIRZNER_DATA_DIR", &scratch.0)
-        .env("KIRZNER_MASTER_KEY", OLD_KEY)
-        .env_remove("KIRZNER_MASTER_KEY_PREVIOUS")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

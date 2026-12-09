@@ -74,16 +74,65 @@ fn run_cli(
     current: &str,
     previous: Option<&str>,
 ) -> std::process::Output {
+    let current_path = data_dir.join("current-key");
+    write_key(&current_path, current);
     let mut command = Command::new(env!("CARGO_BIN_EXE_kirzner"));
     command
-        .args(["credentials", "rotate-kek"])
+        .args(["credentials", "rotate-kek", "--master-key-file"])
+        .arg(current_path)
         .env("KIRZNER_DATA_DIR", data_dir)
-        .env("KIRZNER_MASTER_KEY", current)
-        .env_remove("KIRZNER_MASTER_KEY_PREVIOUS");
+        .env("CREDENTIALS_DIRECTORY", data_dir.join("unused"));
     if let Some(previous) = previous {
-        command.env("KIRZNER_MASTER_KEY_PREVIOUS", previous);
+        let previous_path = data_dir.join("previous-key");
+        write_key(&previous_path, previous);
+        command.arg("--master-key-previous-file").arg(previous_path);
     }
     command.output().unwrap()
+}
+
+fn write_key(path: &std::path::Path, key: &str) {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    writeln!(options.open(path).unwrap(), "{key}").unwrap();
+}
+
+#[test]
+fn cli_loads_systemd_credentials_and_fails_closed_without_a_key() {
+    let scratch = Scratch::new();
+    let credentials = scratch.0.join("systemd");
+    std::fs::create_dir(&credentials).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kirzner"));
+    command
+        .args(["credentials", "list"])
+        .env("KIRZNER_DATA_DIR", &scratch.0)
+        .env_remove("CREDENTIALS_DIRECTORY");
+    let missing = command.output().unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("Key"));
+
+    command.env("CREDENTIALS_DIRECTORY", &credentials);
+    let current = credentials.join("kirzner-master-key");
+    write_key(&current, OLD);
+    let configured = command.output().unwrap();
+    assert!(
+        configured.status.success(),
+        "{}",
+        String::from_utf8_lossy(&configured.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&configured.stdout).trim(), "[]");
+
+    let previous = credentials.join("kirzner-master-key-previous");
+    write_key(&previous, OLD);
+    write_key(&current, NEW);
+    assert!(command.output().unwrap().status.success());
+    std::fs::remove_file(previous).unwrap();
+    assert!(!command.output().unwrap().status.success());
 }
 
 #[tokio::test]
