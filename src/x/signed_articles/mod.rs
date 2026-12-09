@@ -135,7 +135,7 @@ impl Publisher {
         handoff_path: &Path,
         now: impl FnOnce() -> i64,
     ) -> Result<String, Error> {
-        let mut file = open_regular(handoff_path).map_err(|_| Error::ApprovalInvalid)?;
+        let file = open_regular(handoff_path).map_err(|_| Error::ApprovalInvalid)?;
         if file.metadata().map_err(|_| Error::ApprovalInvalid)?.len() > MAX_HANDOFF_BYTES {
             return Err(Error::ApprovalInvalid);
         }
