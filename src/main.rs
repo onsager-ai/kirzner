@@ -43,6 +43,7 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish status [--experiment <id>] [--attempt <id>] [--json]\n  \
     kirzner campaign reconcile <campaign.md> <item> --absent\n  \
     kirzner campaign check-bluesky-health [url]\n  \
+    kirzner campaign run <campaign.md> --github-update-token-file <path>\n  \
     kirzner campaign run <campaign.md> --use-credential-store \
     [--bluesky-credential <id>] [--github-credential <id>]\n  \
     kirzner monitoring collect [--platform bluesky|vercel|x|all] [--track-path <project_id>=<path>]...\n  \
@@ -652,11 +653,19 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         && group == "campaign"
     {
         match (command.to_str(), rest) {
-            (Some("run"), [file]) => {
+            (Some("run"), [file, flags @ ..])
+                if flags.is_empty()
+                    || matches!(flags, [option, _] if option == "--github-update-token-file") =>
+            {
+                let github = campaign::GitHubReleases::from_env()?;
+                let github = match flags {
+                    [_, path] => github.with_release_update_token_file(Path::new(path))?,
+                    _ => github,
+                };
                 let results = campaign::run_campaign(
                     &std::env::current_dir()?,
                     text(file)?,
-                    &campaign::GitHubReleases::from_env()?,
+                    &github,
                     &campaign::Bluesky::from_env()?,
                 )
                 .await?;

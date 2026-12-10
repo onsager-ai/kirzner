@@ -207,7 +207,7 @@ kirzner campaign status campaign.md
 ```
 
 The runner uses `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD` for Bluesky, and
-`GITHUB_TOKEN` for GitHub releases. To use an encrypted Bluesky credential, run
+`GITHUB_TOKEN` for GitHub release creation. To use an encrypted Bluesky credential, run
 `kirzner campaign run campaign.md --use-credential-store --bluesky-credential <id>`.
 `HTTPS_PROXY` (or `https_proxy`) applies to
 Bluesky requests and link cards. GitHub requests connect directly. Check the
@@ -261,15 +261,34 @@ current body. Use `expected_body: null` if GitHub reports no body.
 
 Run `campaign plan` to see the item ID, both bodies, and the review digest
 offline. Approve that version with `campaign approve` before running it.
-The runner checks the public release immediately before sending a single
-body-only PATCH. GitHub's release update endpoint provides no documented
-compare-and-swap guarantee between that check and the write.
+Run the update inside the isolated service that delivers the credential after
+the owner approves on the phone with Face ID. Pass the delivered file explicitly.
+
+```sh
+kirzner campaign run campaign.md --github-update-token-file /path/to/delivered-token
+```
+
+The file contains the GitHub token as text. It must be a regular file owned by
+the Unix service user, with no group or other access (for example, mode
+`0400` or `0600`). Keep the update credential out of environment variables,
+Git, and the campaign file. The runner verifies the token's GitHub account
+against the approved item before dispatch.
+
+The runner checks the public release before sending a single body-only PATCH.
+GitHub provides no documented compare-and-swap guarantee for release updates.
+A concurrent body edit between the GET and PATCH can be overwritten, and the
+final read-back can succeed without detecting that edit.
 
 If the live ID, tag, or body differs, check the release in GitHub before
-preparing and approving a new item. If a write is reported as unknown,
-rerun the campaign to check the saved intent against the public release.
-The runner uses public read-back for that item until it confirms the exact
-approved body on the same release.
+preparing and approving a new item. If a write is reported as unknown, rerun
+with `--github-update-token-file` to check the saved intent against the public
+release. Reconciliation uses unauthenticated read-back and sends no PATCH.
+If read-back keeps differing, inspect the release in GitHub. With separate
+approval to apply the exact body in GitHub's editor, the operator can make
+that correction there and rerun to confirm it. If the exact approved body
+cannot be confirmed on the same release, the campaign retains the unknown
+record and holds replacement items for that release. The campaign CLI has
+no absence or operator override for a GitHub release body update.
 
 ## Campaign tracking and phone handoffs
 

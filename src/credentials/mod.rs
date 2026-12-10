@@ -24,6 +24,33 @@ fn private_file(metadata: &std::fs::Metadata) -> bool {
     metadata.is_file() && metadata.mode() & 0o077 == 0 && metadata.uid() == euid
 }
 
+pub(crate) fn read_private_file(path: &std::path::Path) -> Option<Zeroizing<Vec<u8>>> {
+    use std::{fs::OpenOptions, io::Read};
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // Reject symlinks and avoid blocking on a FIFO before checking its type.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    #[cfg(unix)]
+    let private = private_file(&metadata);
+    #[cfg(not(unix))]
+    let private = metadata.is_file();
+    if !private {
+        return None;
+    }
+    const LIMIT: usize = 4096;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(LIMIT + 1));
+    file.take((LIMIT + 1) as u64).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= LIMIT).then_some(bytes)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error("Invalid credential input")]

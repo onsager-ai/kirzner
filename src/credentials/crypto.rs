@@ -5,40 +5,14 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use sha2::{Digest, Sha256};
-use std::{fmt, fs, io::Read, path::Path};
+use std::{fmt, fs, path::Path};
 use zeroize::Zeroizing;
 
 pub const PRODUCT: &str = "kirzner";
 pub const ALGORITHM: &str = "aes-256-gcm";
 
 fn read_key(path: &Path) -> Result<MasterKey> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-
-        // Reject symlinks and avoid blocking on a FIFO before checking its type.
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(|_| Error::Key)?;
-    let metadata = file.metadata().map_err(|_| Error::Key)?;
-    if !metadata.is_file() {
-        return Err(Error::Key);
-    }
-    #[cfg(unix)]
-    if !super::private_file(&metadata) {
-        return Err(Error::Key);
-    }
-    // Bound reads of misconfigured files and keep the raw bytes in one allocation.
-    const LIMIT: usize = 4096;
-    let mut bytes = Zeroizing::new(Vec::with_capacity(LIMIT + 1));
-    file.take((LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Error::Key)?;
-    if bytes.len() > LIMIT {
-        return Err(Error::Key);
-    }
+    let bytes = super::read_private_file(path).ok_or(Error::Key)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| Error::Key)?;
     let value = Zeroizing::new(text.trim_end_matches(['\r', '\n']).to_owned());
     MasterKey::parse(&value)

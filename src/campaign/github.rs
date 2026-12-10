@@ -7,9 +7,10 @@ use percent_encoding::percent_decode_str;
 use reqwest::{Client, ClientBuilder, Method, Response, StatusCode, header};
 use serde::Deserialize;
 use serde_json::json;
+use std::path::Path;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use url::Url;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const READ_ERROR: &str = "GitHub release lookup could not be verified";
 const PREFLIGHT_ERROR: &str = "GitHub account or tag could not be verified";
@@ -82,6 +83,7 @@ pub(super) enum Lookup {
 pub struct GitHubReleases {
     client: Client,
     token: Option<String>,
+    release_update_token: Option<Zeroizing<String>>,
 }
 
 impl Drop for GitHubReleases {
@@ -97,11 +99,47 @@ impl GitHubReleases {
                 .build()
                 .map_err(|_| "Could not configure GitHub HTTPS client")?,
             token,
+            release_update_token: None,
         })
     }
 
     pub fn from_env() -> Result<Self, String> {
         Self::new(Client::builder(), std::env::var("GITHUB_TOKEN").ok())
+    }
+
+    /// Load a token file delivered by the owner-approved isolated service.
+    pub fn with_release_update_token_file(mut self, path: &Path) -> Result<Self, String> {
+        #[cfg(not(unix))]
+        {
+            let _ = (&mut self, path);
+            Err("GitHub release body updates require Unix credential file ownership checks".into())
+        }
+        #[cfg(unix)]
+        {
+            let invalid = || {
+                "The GitHub release update token file must contain a token and be a private regular file owned by the current user"
+                    .to_owned()
+            };
+            let bytes = crate::credentials::read_private_file(path).ok_or_else(invalid)?;
+            let token = std::str::from_utf8(&bytes)
+                .map_err(|_| invalid())?
+                .trim_end_matches(['\r', '\n']);
+            if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+                return Err(invalid());
+            }
+            self.release_update_token = Some(Zeroizing::new(token.to_owned()));
+            Ok(self)
+        }
+    }
+
+    pub(super) fn release_update_token(&self) -> Result<&str, String> {
+        self.release_update_token
+            .as_ref()
+            .map(|token| token.as_str())
+            .ok_or_else(|| {
+                "GitHub release body updates require --github-update-token-file from the approved isolated service"
+                    .into()
+            })
     }
 
     pub(crate) fn stored(token: &str) -> Result<Self, crate::credentials::Error> {
@@ -112,7 +150,7 @@ impl GitHubReleases {
     pub(crate) async fn verify_credential(&self) -> Result<String, crate::credentials::Error> {
         use crate::credentials::Error;
         let response = self
-            .request(Method::GET, Self::url(&["user"]), true)
+            .request(Method::GET, Self::url(&["user"]), self.token.as_deref())
             .send()
             .await
             .map_err(|_| Error::ProviderUnavailable)?;
@@ -145,14 +183,14 @@ impl GitHubReleases {
         url
     }
 
-    fn request(&self, method: Method, url: Url, authenticated: bool) -> reqwest::RequestBuilder {
+    fn request(&self, method: Method, url: Url, token: Option<&str>) -> reqwest::RequestBuilder {
         let request = self
             .client
             .request(method, url)
             .header(header::ACCEPT, "application/vnd.github+json")
             .header(header::USER_AGENT, "kirzner")
             .header("X-GitHub-Api-Version", "2022-11-28");
-        match self.token.as_deref().filter(|_| authenticated) {
+        match token {
             Some(token) => request.bearer_auth(token),
             None => request,
         }
@@ -170,7 +208,7 @@ impl GitHubReleases {
             .request(
                 Method::GET,
                 Self::repo_url(repo, &["releases", "tags", tag]),
-                false,
+                None,
             )
             .header(header::CACHE_CONTROL, "no-cache")
             .send()
@@ -234,7 +272,7 @@ impl GitHubReleases {
         }
         let tag = format!("refs/tags/{tag}");
         let response = self
-            .request(Method::GET, Self::repo_url(repo, &["commits", &tag]), false)
+            .request(Method::GET, Self::repo_url(repo, &["commits", &tag]), None)
             .send()
             .await
             .map_err(|_| ())?;
@@ -245,12 +283,9 @@ impl GitHubReleases {
         Ok(valid_hex(&commit.sha, 40).then_some(commit.sha))
     }
 
-    async fn verify_account(&self, account: &str) -> Result<(), String> {
-        if self.token.as_deref().is_none_or(str::is_empty) {
-            return Err("Set GITHUB_TOKEN for the approved GitHub account".into());
-        }
+    async fn verify_account(&self, account: &str, token: &str) -> Result<(), String> {
         let response = self
-            .request(Method::GET, Self::url(&["user"]), true)
+            .request(Method::GET, Self::url(&["user"]), Some(token))
             .send()
             .await
             .map_err(|_| PREFLIGHT_ERROR)?;
@@ -264,13 +299,18 @@ impl GitHubReleases {
             .await
             .map_err(|_| PREFLIGHT_ERROR)?;
         if !actor.login.eq_ignore_ascii_case(account) {
-            return Err("GITHUB_TOKEN belongs to a different GitHub account".into());
+            return Err("The GitHub token belongs to a different GitHub account".into());
         }
         Ok(())
     }
 
     pub(super) async fn preflight(&self, intent: &ReleaseIntent) -> Result<(), String> {
-        self.verify_account(&intent.account).await?;
+        let token = self
+            .token
+            .as_deref()
+            .filter(|token| !token.is_empty())
+            .ok_or("Set GITHUB_TOKEN for the approved GitHub account")?;
+        self.verify_account(&intent.account, token).await?;
         let Some(commit) = self
             .tag_commit(&intent.repo, &intent.tag)
             .await
@@ -297,7 +337,7 @@ impl GitHubReleases {
                 .append_pair("per_page", "100")
                 .append_pair("page", &page.to_string());
             let response = self
-                .request(Method::GET, url, true)
+                .request(Method::GET, url, Some(token))
                 .send()
                 .await
                 .map_err(|_| PREFLIGHT_ERROR)?;
@@ -336,7 +376,7 @@ impl GitHubReleases {
             .request(
                 Method::POST,
                 Self::repo_url(&intent.repo, &["releases"]),
-                true,
+                self.token.as_deref(),
             )
             .json(&json!({
                     "tag_name": intent.tag,
@@ -361,8 +401,9 @@ impl GitHubReleases {
     pub(super) async fn verify_update_target(
         &self,
         intent: &ReleaseBodyUpdateIntent,
+        token: &str,
     ) -> Result<bool, String> {
-        self.verify_account(&intent.account).await?;
+        self.verify_account(&intent.account, token).await?;
         self.verify_commit(&intent.repo, &intent.tag, intent.commit.as_deref())
             .await?;
         Ok(self
@@ -374,14 +415,14 @@ impl GitHubReleases {
             }))
     }
 
-    pub(super) async fn update_body(&self, intent: &ReleaseBodyUpdateIntent) {
+    pub(super) async fn update_body(&self, intent: &ReleaseBodyUpdateIntent, token: &str) {
         let update = &intent.release_body_update;
         // The write response cannot settle the outcome. Always verify by public readback.
         let _ = self
             .request(
                 Method::PATCH,
                 Self::repo_url(&intent.repo, &["releases", &update.release_id.to_string()]),
-                true,
+                Some(token),
             )
             .json(&json!({"body": update.body}))
             .send()

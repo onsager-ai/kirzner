@@ -276,19 +276,6 @@ async fn execute_release(
     action: &CampaignAction,
     previously_public: bool,
 ) -> Result<CampaignResult, String> {
-    if let Some(update) = &action.release_body_update {
-        let intent = ReleaseBodyUpdateIntent {
-            repo: action.repo.clone().expect("GitHub action has a repository"),
-            account: action
-                .account
-                .clone()
-                .expect("GitHub action has an account"),
-            tag: action.tag.clone().expect("GitHub action has a tag"),
-            commit: action.commit.clone(),
-            release_body_update: update.clone(),
-        };
-        return execute_release_update(store, github, action, intent).await;
-    }
     let intent = ReleaseIntent {
         repo: action.repo.clone().expect("GitHub action has a repository"),
         account: action
@@ -335,10 +322,26 @@ async fn execute_release_update(
     store: &mut CampaignStore,
     github: &GitHubReleases,
     action: &CampaignAction,
-    intent: ReleaseBodyUpdateIntent,
 ) -> Result<CampaignResult, String> {
+    let token = match github.release_update_token() {
+        Ok(token) => token,
+        Err(reason) => return Ok(blocked(&action.item, reason)),
+    };
+    let intent = ReleaseBodyUpdateIntent {
+        repo: action.repo.clone().expect("GitHub action has a repository"),
+        account: action
+            .account
+            .clone()
+            .expect("GitHub action has an account"),
+        tag: action.tag.clone().expect("GitHub action has a tag"),
+        commit: action.commit.clone(),
+        release_body_update: action
+            .release_body_update
+            .clone()
+            .expect("GitHub action is a release body update"),
+    };
     let mut record = reservation(action, Intent::ReleaseBodyUpdate(intent.clone()));
-    match github.verify_update_target(&intent).await {
+    match github.verify_update_target(&intent, token).await {
         Ok(true) => {}
         Ok(false) => {
             let reason = "The release no longer matches the reviewed ID, tag, or prior body. Review it in GitHub before preparing another update.";
@@ -353,7 +356,7 @@ async fn execute_release_update(
     if let Some(result) = reserve(store, &mut record)? {
         return Ok(result);
     }
-    github.update_body(&intent).await;
+    github.update_body(&intent, token).await;
     record_release(store, record, github.lookup_updated_body(&intent).await)
 }
 
@@ -579,10 +582,13 @@ async fn run(
             }
             Some(Intent::Retired(_)) => CampaignResult::new(&record.item, "unknown", Some("A retired adapter left an unresolved write. Verify it before publishing an amended plan.".into())),
             Some(Intent::Release(intent)) => record_release(&mut store, record, github.lookup(&intent).await)?,
-            Some(Intent::ReleaseBodyUpdate(intent)) => {
-                let lookup = github.lookup_updated_body(&intent).await;
-                record_release(&mut store, record, lookup)?
-            }
+            Some(Intent::ReleaseBodyUpdate(intent)) => match github.release_update_token() {
+                Ok(_) => {
+                    let lookup = github.lookup_updated_body(&intent).await;
+                    record_release(&mut store, record, lookup)?
+                }
+                Err(reason) => CampaignResult::new(&record.item, "unknown", Some(reason)),
+            },
             None => record_release(&mut store, record, github::Lookup::Absent)?,
         };
         results.push(result);
@@ -653,7 +659,9 @@ async fn run(
                                 && key.strip_prefix("postiz/") == Some(action.remote_key.as_str()))
                     })
             });
-            if action.kind == "github" {
+            if action.release_body_update.is_some() {
+                execute_release_update(&mut store, github, action).await?
+            } else if action.kind == "github" {
                 if let Some(credentials) = &credentials {
                     let mut execution = None;
                     let result = credentials

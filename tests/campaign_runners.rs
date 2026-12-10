@@ -300,6 +300,29 @@ impl Mock {
             .await
             .unwrap()
     }
+
+    #[cfg(unix)]
+    async fn run_release_update(&self, workspace: &Workspace) -> Vec<CampaignResult> {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+
+        let path = workspace.0.join("release-update-token");
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        writeln!(file, "{TOKEN}").unwrap();
+        drop(file);
+        let github = GitHubReleases::new(self.builder(), Some("legacy-token".into()))
+            .unwrap()
+            .with_release_update_token_file(&path)
+            .unwrap();
+        run_campaign(&workspace.0, FILE, &github, &self.bluesky())
+            .await
+            .unwrap()
+    }
 }
 
 impl Drop for Mock {
@@ -1837,6 +1860,42 @@ async fn github_release_body_update_reviews_the_exact_payload_offline() {
 }
 
 #[tokio::test]
+async fn github_release_body_update_rejects_a_legacy_token() {
+    let workspace = Workspace::approved(UPDATE_RELEASE);
+    let (mock, _) = github_mock(Github::default()).await;
+    let result = mock.run(&workspace).await;
+    assert_eq!(result[0].status, "blocked");
+    assert!(
+        result[0]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("--github-update-token-file")
+    );
+    assert!(mock.calls().is_empty());
+    assert!(workspace.records().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn github_release_body_update_rejects_a_shared_or_symlinked_token_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let workspace = Workspace::new(UPDATE_RELEASE);
+    let path = workspace.0.join("token");
+    fs::write(&path, TOKEN).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    let client = || GitHubReleases::new(reqwest::Client::builder(), None).unwrap();
+    assert!(client().with_release_update_token_file(&path).is_err());
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    let link = workspace.0.join("token-link");
+    symlink(path, &link).unwrap();
+    assert!(client().with_release_update_token_file(&link).is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn github_release_body_update_refuses_stale_identity_or_prior_body() {
     for (key, value) in [
         ("id", json!(43)),
@@ -1857,16 +1916,23 @@ async fn github_release_body_update_refuses_stale_identity_or_prior_body() {
             ..Github::default()
         })
         .await;
-        assert_eq!(mock.run(&workspace).await[0].status, "blocked");
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "blocked"
+        );
         assert_eq!(workspace.records()[0].status, Some(RecordStatus::Rejected));
         let checked = mock.calls().len();
         state.lock().unwrap().by_tag = Some(published_release());
-        assert_eq!(mock.run(&workspace).await[0].status, "blocked");
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "blocked"
+        );
         assert_eq!(mock.calls().len(), checked);
         assert!(mock.calls().iter().all(|call| call.method == Method::GET));
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn github_release_body_update_patches_only_the_body_and_reads_it_back() {
     // A public prerelease with no prior body, created by another account.
@@ -1882,7 +1948,10 @@ async fn github_release_body_update_patches_only_the_body_and_reads_it_back() {
         ..Github::default()
     })
     .await;
-    assert_eq!(mock.run(&workspace).await[0].status, "public");
+    assert_eq!(
+        mock.run_release_update(&workspace).await[0].status,
+        "public"
+    );
     let calls = mock.calls();
     assert_eq!(
         calls
@@ -1903,6 +1972,7 @@ async fn github_release_body_update_patches_only_the_body_and_reads_it_back() {
     assert_eq!(mock.calls().len(), calls.len());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn github_release_body_update_reconciles_without_resending() {
     for update_status in [200, 503] {
@@ -1914,7 +1984,10 @@ async fn github_release_body_update_reconciles_without_resending() {
             ..Github::default()
         })
         .await;
-        assert_eq!(mock.run(&workspace).await[0].status, "unknown");
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "unknown"
+        );
         let record = workspace.records().pop().unwrap();
         assert_eq!(record.status, Some(RecordStatus::Unknown));
         assert!(
@@ -1926,18 +1999,29 @@ async fn github_release_body_update_reconciles_without_resending() {
         release["body"] = json!(UPDATED_BODY);
         release["id"] = json!(43);
         state.lock().unwrap().by_tag = Some(release.clone());
-        assert_eq!(mock.run(&workspace).await[0].status, "unknown");
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "unknown"
+        );
         let amended = workspace.text().replacen("id: d1", "id: d2", 1);
         workspace.write(&amended);
         approve(&workspace);
-        let results = mock.run(&workspace).await;
+        let results = mock.run_release_update(&workspace).await;
         assert_eq!(results[0].status, "unknown");
         assert_eq!(results[1].status, "hold");
 
         workspace.write(&workspace.text().replacen("id: d2", "id: d1", 1));
         release["id"] = json!(42);
         state.lock().unwrap().by_tag = Some(release);
-        assert_eq!(mock.run(&workspace).await[0].status, "public");
+        let calls = mock.calls().len();
+        let records = workspace.records().len();
+        assert_eq!(mock.run(&workspace).await[0].status, "unknown");
+        assert_eq!(mock.calls().len(), calls);
+        assert_eq!(workspace.records().len(), records);
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "public"
+        );
         assert_eq!(
             mock.calls()
                 .iter()
