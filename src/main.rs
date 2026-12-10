@@ -9,7 +9,7 @@ use kirzner::{
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    io::{self, IsTerminal, Read},
+    io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -711,6 +711,9 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     key_files.load()?,
                     text(options["--credential"])?,
                     text(options["--approval-hash"])?,
+                    |alert| {
+                        let _ = writeln!(io::stderr(), "DEV article {draft_id}: {alert}");
+                    },
                 )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&outcome)?);

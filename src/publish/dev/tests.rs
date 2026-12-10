@@ -376,7 +376,7 @@ async fn public_put_follows_exact_draft_read_and_public_get() {
         ]);
         let pool = business.dev_draft_pool();
         let outcome = publication
-            .execute(pool, &fake, TOKEN, &digest)
+            .execute(pool, &fake, TOKEN, &digest, |_| {})
             .await
             .unwrap();
         fake.done();
@@ -384,7 +384,9 @@ async fn public_put_follows_exact_draft_read_and_public_get() {
             account_id: ACCOUNT, article_id: DRAFT, native_disclosure, draft_disclosure_read: false, url, ..
         } if native_disclosure == native && url.as_deref() == Some(PUBLIC_URL)));
         assert_eq!(
-            publication.execute(pool, &fake, TOKEN, &digest).await,
+            publication
+                .execute(pool, &fake, TOKEN, &digest, |_| {})
+                .await,
             Ok(outcome)
         );
     }
@@ -407,6 +409,7 @@ async fn public_write_blocks_on_drift_and_reports_fields() {
             &fake,
             TOKEN,
             &publication_digest(&publication),
+            |_| {},
         )
         .await
         .unwrap();
@@ -421,6 +424,73 @@ async fn public_write_blocks_on_drift_and_reports_fields() {
     );
     assert_eq!(outcome["differences"][1]["field"], "body_markdown_sha256");
     assert_eq!(outcome["differences"][2]["field"], "ai_disclosure_level");
+}
+
+#[tokio::test]
+async fn public_preflight_rechecks_claim_when_another_caller_publishes() {
+    use tokio::sync::Notify;
+
+    struct PausedPreflight<'a> {
+        fake: Fake,
+        entered: &'a Notify,
+        resume: &'a Notify,
+    }
+
+    impl Transport for PausedPreflight<'_> {
+        async fn send(&self, request: Request) -> DevResult<(StatusCode, Value)> {
+            if request.url().as_str() == UNPUBLISHED {
+                self.entered.notify_one();
+                self.resume.notified().await;
+            }
+            self.fake.send(request).await
+        }
+    }
+
+    let mut drifted = unpublished();
+    drifted["published"] = json!(true);
+    for (drafts, read_back) in [
+        (json!([]), get(PUBLIC_API, public_article("no_ai"))),
+        (json!([drifted]), missing(PUBLIC_API)),
+    ] {
+        let review = review(DevDisclosure::None, 1);
+        let business = BusinessStore::connect("sqlite::memory:").await.unwrap();
+        saved_draft(&business, &review).await;
+        let publication = DevPublication::new(&review, DRAFT).unwrap();
+        let pool = business.dev_draft_pool();
+        let digest = publication_digest(&publication);
+        let entered = Notify::new();
+        let resume = Notify::new();
+        let paused = PausedPreflight {
+            fake: Fake::with([owner(), get(UNPUBLISHED, drafts)]),
+            entered: &entered,
+            resume: &resume,
+        };
+        let winner = Fake::with([
+            owner(),
+            get(UNPUBLISHED, json!([unpublished()])),
+            publish("no_ai", Ok((StatusCode::OK, json!({})))),
+            read_back,
+        ]);
+
+        let (waiting, published) = tokio::join!(
+            publication.execute(pool, &paused, TOKEN, &digest, |_| {}),
+            async {
+                entered.notified().await;
+                let result = publication
+                    .execute(pool, &winner, TOKEN, &digest, |_| {})
+                    .await;
+                resume.notify_one();
+                result
+            },
+        );
+        assert!(matches!(
+            published,
+            Ok(DevPublicationOutcome::Public { .. } | DevPublicationOutcome::Unknown { .. })
+        ));
+        assert_eq!(waiting, published);
+        paused.fake.done();
+        winner.done();
+    }
 }
 
 #[tokio::test]
@@ -447,7 +517,7 @@ async fn confirmed_mislabel_rolls_back_through_author_endpoint_and_private_reads
     ]);
     let pool = business.dev_draft_pool();
     let outcome = publication
-        .execute(pool, &fake, TOKEN, &digest)
+        .execute(pool, &fake, TOKEN, &digest, |_| {})
         .await
         .unwrap();
     assert!(matches!(
@@ -458,7 +528,9 @@ async fn confirmed_mislabel_rolls_back_through_author_endpoint_and_private_reads
         }
     ));
     assert_eq!(
-        publication.execute(pool, &fake, TOKEN, &digest).await,
+        publication
+            .execute(pool, &fake, TOKEN, &digest, |_| {})
+            .await,
         Ok(outcome)
     );
     fake.done();
@@ -480,20 +552,105 @@ async fn rollback_status_is_unknown_when_front_matter_can_keep_article_public() 
         get(PUBLIC_API, drift),
         rollback(),
         get(UNPUBLISHED, json!([])),
+        get(PUBLIC_API, public_article("no_ai")),
+        get(PUBLIC_URL, json!({})),
     ]);
     let pool = business.dev_draft_pool();
     let outcome = publication
-        .execute(pool, &fake, TOKEN, &digest)
+        .execute(pool, &fake, TOKEN, &digest, |_| {})
         .await
         .unwrap();
     assert!(
         matches!(&outcome, DevPublicationOutcome::RollbackUnknown { alert, .. } if alert.contains("YAML"))
     );
     assert_eq!(
-        publication.execute(pool, &fake, TOKEN, &digest).await,
+        publication
+            .execute(pool, &fake, TOKEN, &digest, |_| {})
+            .await,
         Ok(outcome)
     );
     fake.done();
+}
+
+#[tokio::test]
+async fn rollback_checks_public_absence_even_when_private_lookup_fails() {
+    let review = review(DevDisclosure::None, 1);
+    let business = BusinessStore::connect("sqlite::memory:").await.unwrap();
+    saved_draft(&business, &review).await;
+    let publication = DevPublication::new(&review, DRAFT).unwrap();
+    let fake = Fake::with([
+        owner(),
+        get(UNPUBLISHED, json!([unpublished()])),
+        publish("no_ai", Ok((StatusCode::OK, json!({})))),
+        get(PUBLIC_API, public_article("some_ai")),
+        rollback(),
+        Expected {
+            reply: Err(Error::ProviderUnavailable),
+            ..get(UNPUBLISHED, Value::Null)
+        },
+        missing(PUBLIC_API),
+        missing(PUBLIC_URL),
+    ]);
+    assert!(matches!(
+        publication
+            .execute(
+                business.dev_draft_pool(),
+                &fake,
+                TOKEN,
+                &publication_digest(&publication),
+                |_| {},
+            )
+            .await,
+        Ok(DevPublicationOutcome::RollbackUnknown { .. })
+    ));
+    fake.done();
+}
+
+#[tokio::test]
+async fn public_mismatch_alert_survives_failed_outcome_writes() {
+    let review = review(DevDisclosure::None, 1);
+    let business = BusinessStore::connect("sqlite::memory:").await.unwrap();
+    saved_draft(&business, &review).await;
+    let publication = DevPublication::new(&review, DRAFT).unwrap();
+    let digest = publication_digest(&publication);
+    let pool = business.dev_draft_pool();
+    sqlx::query(
+        "CREATE TRIGGER fail_outcome BEFORE UPDATE ON dev_publication_claims
+         BEGIN SELECT RAISE(ABORT, 'synthetic outcome write failure'); END",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let fake = Fake::with([
+        owner(),
+        get(UNPUBLISHED, json!([unpublished()])),
+        publish("no_ai", Ok((StatusCode::OK, json!({})))),
+        get(PUBLIC_API, public_article("some_ai")),
+        rollback(),
+        get(UNPUBLISHED, json!([unpublished()])),
+        missing(PUBLIC_API),
+        missing(PUBLIC_URL),
+    ]);
+    let mut alert_sent = false;
+    let result = publication
+        .execute(pool, &fake, TOKEN, &digest, |alert| {
+            assert_eq!(
+                alert,
+                "The public DEV article differs from approval. Check immediately that it is private."
+            );
+            assert_eq!(fake.0.borrow().front().unwrap().payload, rollback().payload);
+            alert_sent = true;
+        })
+        .await;
+    assert!(alert_sent);
+    assert!(matches!(result, Ok(DevPublicationOutcome::Unknown { .. })));
+    fake.done();
+    assert_eq!(
+        publication
+            .execute(pool, &fake, TOKEN, &digest, |_| {})
+            .await,
+        result
+    );
 }
 
 #[tokio::test]
@@ -517,7 +674,9 @@ async fn ambiguous_public_write_and_wrong_public_owner_hold_without_resending() 
         let pool = business.dev_draft_pool();
         for _ in 0..2 {
             assert!(matches!(
-                publication.execute(pool, &fake, TOKEN, &digest).await,
+                publication
+                    .execute(pool, &fake, TOKEN, &digest, |_| {})
+                    .await,
                 Ok(DevPublicationOutcome::Unknown {
                     article_id: DRAFT,
                     ..

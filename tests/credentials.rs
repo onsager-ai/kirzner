@@ -77,6 +77,7 @@ impl Verifier for SyntheticVerifier {
                 }
                 Payload::WechatApp { .. } => VerifiedIdentity::WechatApp,
                 Payload::LinkedInApp { .. }
+                | Payload::Dev { .. }
                 | Payload::LinkedInMember { .. }
                 | Payload::XApp { .. }
                 | Payload::XMember { .. }

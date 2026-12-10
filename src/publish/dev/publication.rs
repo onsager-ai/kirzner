@@ -51,6 +51,7 @@ impl<'a> DevPublication<'a> {
         keys: Keys,
         credential: &str,
         approval_hash: &str,
+        alert_operator: impl FnOnce(&str),
     ) -> Result<DevPublicationOutcome> {
         if sha256(&serde_json::to_vec(&self.review())?) != approval_hash {
             return Err(invalid(
@@ -59,6 +60,7 @@ impl<'a> DevPublication<'a> {
         }
         let api = live()?;
         let credentials = store.credential_database().open(keys).await?;
+        let mut has_publication_outcome = false;
         let result = credentials
             .use_dev_draft(
                 &Actor::system(),
@@ -66,12 +68,26 @@ impl<'a> DevPublication<'a> {
                 self.draft.account_id,
                 TargetAction::DevPublish,
                 async |token| {
-                    self.execute(store.dev_draft_pool(), &api, token, approval_hash)
-                        .await
+                    let outcome = self
+                        .execute(
+                            store.dev_draft_pool(),
+                            &api,
+                            token,
+                            approval_hash,
+                            alert_operator,
+                        )
+                        .await;
+                    has_publication_outcome = outcome.as_ref().is_ok_and(|outcome| {
+                        !matches!(outcome, DevPublicationOutcome::Blocked { .. })
+                    });
+                    outcome
                 },
             )
-            .await?;
-        Ok(result)
+            .await;
+        match result {
+            Err(_) if has_publication_outcome => Ok(self.unknown()),
+            result => result.map_err(Into::into),
+        }
     }
 
     pub(super) async fn execute(
@@ -80,6 +96,7 @@ impl<'a> DevPublication<'a> {
         api: &impl Transport,
         token: &str,
         approval_hash: &str,
+        alert_operator: impl FnOnce(&str),
     ) -> DevResult<DevPublicationOutcome> {
         let is_created: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM dev_draft_claims WHERE account_id = ?
@@ -101,22 +118,8 @@ impl<'a> DevPublication<'a> {
             });
         }
 
-        if let Some((saved_hash, outcome)) = sqlx::query_as::<_, (String, Option<String>)>(
-            "SELECT approval_sha256, outcome_json FROM dev_publication_claims
-             WHERE native_id = ? AND account_id = ?",
-        )
-        .bind(self.draft_id)
-        .bind(self.draft.account_id)
-        .fetch_optional(pool)
-        .await?
-        {
-            if saved_hash != approval_hash {
-                return Err(Error::DevDraftHeld);
-            }
-            return outcome.map_or_else(
-                || Ok(self.unknown()),
-                |json| serde_json::from_str(&json).map_err(|_| Error::Database),
-            );
+        if let Some(outcome) = self.existing_claim(pool, approval_hash).await? {
+            return Ok(outcome);
         }
 
         authenticate(api, token, self.draft.account_id).await?;
@@ -130,6 +133,9 @@ impl<'a> DevPublication<'a> {
         )
         .await?;
         let Some(draft) = self.read_draft(&drafts) else {
+            if let Some(outcome) = self.existing_claim(pool, approval_hash).await? {
+                return Ok(outcome);
+            }
             return Ok(DevPublicationOutcome::Blocked {
                 reason:
                     "DEV did not return exactly one unpublished-list row for the approved draft ID."
@@ -153,6 +159,9 @@ impl<'a> DevPublication<'a> {
             );
         }
         if !differences.is_empty() {
+            if let Some(outcome) = self.existing_claim(pool, approval_hash).await? {
+                return Ok(outcome);
+            }
             return Ok(DevPublicationOutcome::Blocked {
                 reason: "The saved DEV draft differs from the approved fields.".into(),
                 differences,
@@ -169,7 +178,10 @@ impl<'a> DevPublication<'a> {
         .execute(pool)
         .await?;
         if inserted.rows_affected() != 1 {
-            return Ok(self.unknown());
+            return Ok(self
+                .existing_claim(pool, approval_hash)
+                .await?
+                .unwrap_or_else(|| self.unknown()));
         }
 
         let endpoint = self.endpoint();
@@ -216,13 +228,15 @@ impl<'a> DevPublication<'a> {
             let yaml = public["body_markdown"]
                 .as_str()
                 .is_some_and(has_front_matter_delimiter);
+            let alert = if yaml {
+                "The public DEV article contains leading YAML that can defeat unpublishing. Check immediately that the article is private."
+            } else {
+                "The public DEV article differs from approval. Check immediately that it is private."
+            };
+            alert_operator(alert);
             let pending = DevPublicationOutcome::RollbackUnknown {
                 article_id: self.draft_id,
-                alert: if yaml {
-                    "The public DEV article contains leading YAML that can defeat unpublishing. Check immediately that the article is private."
-                } else {
-                    "The public DEV article differs from approval. Check immediately that it is private."
-                }.into(),
+                alert: alert.into(),
                 differences: differences.clone(),
             };
             // Persist the alert before the attempt. A failed local write must
@@ -250,7 +264,9 @@ impl<'a> DevPublication<'a> {
                 pending
             }
         };
-        self.record(pool, &outcome).await?;
+        if self.record(pool, &outcome).await.is_err() {
+            return Ok(self.unknown());
+        }
         Ok(outcome)
     }
 
@@ -273,7 +289,7 @@ impl<'a> DevPublication<'a> {
             StatusCode::OK,
         )
         .await;
-        let Ok(drafts) = request(
+        let private_verified = request(
             api,
             Some(token),
             Method::GET,
@@ -282,31 +298,28 @@ impl<'a> DevPublication<'a> {
             StatusCode::OK,
         )
         .await
-        else {
-            return false;
-        };
-        if !self
-            .read_draft(&drafts)
-            .is_some_and(|draft| self.same_owner_and_id(draft) && draft["published"] == false)
-            || request(
-                api,
-                None,
-                Method::GET,
-                endpoint,
-                None,
-                StatusCode::NOT_FOUND,
-            )
-            .await
-            .is_err()
-        {
-            return false;
-        }
-        if let Some(url) = public_url {
-            return request(api, None, Method::GET, url, None, StatusCode::NOT_FOUND)
+        .is_ok_and(|drafts| {
+            self.read_draft(&drafts)
+                .is_some_and(|draft| self.same_owner_and_id(draft) && draft["published"] == false)
+        });
+        let api_absent = request(
+            api,
+            None,
+            Method::GET,
+            endpoint,
+            None,
+            StatusCode::NOT_FOUND,
+        )
+        .await
+        .is_ok();
+        let web_absent = if let Some(url) = public_url {
+            request(api, None, Method::GET, url, None, StatusCode::NOT_FOUND)
                 .await
-                .is_ok();
-        }
-        true
+                .is_ok()
+        } else {
+            true
+        };
+        private_verified && api_absent && web_absent
     }
 
     fn read_draft<'b>(&self, response: &'b Value) -> Option<&'b Value> {
@@ -369,6 +382,33 @@ impl<'a> DevPublication<'a> {
         DevPublicationOutcome::Unknown {
             article_id: self.draft_id,
             alert: "DEV publication is unverified. Check the approved article in DEV before taking further action.".into(),
+        }
+    }
+
+    async fn existing_claim(
+        &self,
+        pool: &SqlitePool,
+        approval_hash: &str,
+    ) -> DevResult<Option<DevPublicationOutcome>> {
+        let Some((saved_hash, outcome)) = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT approval_sha256, outcome_json FROM dev_publication_claims
+             WHERE native_id = ? AND account_id = ?",
+        )
+        .bind(self.draft_id)
+        .bind(self.draft.account_id)
+        .fetch_optional(pool)
+        .await?
+        else {
+            return Ok(None);
+        };
+        if saved_hash != approval_hash {
+            return Err(Error::DevDraftHeld);
+        }
+        match outcome {
+            Some(json) => serde_json::from_str(&json)
+                .map(Some)
+                .map_err(|_| Error::Database),
+            None => Ok(Some(self.unknown())),
         }
     }
 
