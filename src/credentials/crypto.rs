@@ -135,14 +135,16 @@ impl Keys {
 
     pub fn load(master_key_file: Option<&Path>, previous_key_file: Option<&Path>) -> Result<Self> {
         match (master_key_file, previous_key_file) {
-            (Some(current), previous) => Self::from_files(current, previous),
-            (None, Some(_)) => Err(Error::Key),
+            (Some(current), previous) => {
+                Self::from_files(current, previous).map_err(|_| Error::KeySource)
+            }
+            (None, Some(_)) => Err(Error::KeySource),
             (None, None) => {
-                let dir = std::env::var_os("CREDENTIALS_DIRECTORY").ok_or(Error::Key)?;
+                let dir = std::env::var_os("CREDENTIALS_DIRECTORY").ok_or(Error::KeySource)?;
                 if dir.is_empty() {
-                    return Err(Error::Key);
+                    return Err(Error::KeySource);
                 }
-                Self::from_credentials_dir(Path::new(&dir))
+                Self::from_credentials_dir(Path::new(&dir)).map_err(|_| Error::KeySource)
             }
         }
     }

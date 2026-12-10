@@ -890,7 +890,6 @@ async fn credentials_cli(
         auth::{Capability, Scope},
         providers::LiveVerifier,
     };
-    eprintln!("Kirzner data directory: {}", data.display());
     match args {
         [verb, args @ ..] if verb == "import-browser-session" => {
             let flags = flags_optional(args, &["--provider", "--account"], &["--file"])?;

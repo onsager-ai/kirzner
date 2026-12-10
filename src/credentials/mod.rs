@@ -40,6 +40,14 @@ pub enum Error {
         "Credential master key is missing, malformed, inactive, or has unsafe file permissions or ownership"
     )]
     Key,
+    #[error(
+        "Credential master key source is unavailable or unusable. Configure a private key file or systemd credential and retry"
+    )]
+    KeySource,
+    #[error(
+        "Credential master key does not match the selected workspace. Supply that workspace's key or restore its previous key"
+    )]
+    KeyMismatch,
     #[error("Credential master key needs rotation")]
     KeyLimit,
     #[error("Credential envelope could not be authenticated")]
@@ -95,6 +103,8 @@ impl Error {
             Self::Unavailable => "credential_unavailable",
             Self::Target => "target_mismatch",
             Self::Key => "master_key_unavailable",
+            Self::KeySource => "master_key_source_unavailable",
+            Self::KeyMismatch => "master_key_workspace_mismatch",
             Self::KeyLimit => "master_key_limit",
             Self::Envelope => "invalid_envelope",
             Self::Database => "database_error",

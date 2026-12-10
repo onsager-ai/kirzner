@@ -114,10 +114,19 @@ fn cli_loads_systemd_credentials_and_fails_closed_without_a_key() {
         .env_remove("CREDENTIALS_DIRECTORY");
     let missing = command.output().unwrap();
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("Key"));
+    let missing_error = String::from_utf8_lossy(&missing.stderr);
+    assert!(missing_error.contains("source is unavailable or unusable"));
+    assert!(!missing_error.contains(scratch.0.to_str().unwrap()));
 
-    command.env("CREDENTIALS_DIRECTORY", &credentials);
     let current = credentials.join("kirzner-master-key");
+    write_key(&current, "not-a-key");
+    command.env("CREDENTIALS_DIRECTORY", &credentials);
+    let malformed = command.output().unwrap();
+    assert!(!malformed.status.success());
+    assert!(
+        String::from_utf8_lossy(&malformed.stderr).contains("source is unavailable or unusable")
+    );
+
     write_key(&current, OLD);
     let configured = command.output().unwrap();
     assert!(
@@ -132,7 +141,11 @@ fn cli_loads_systemd_credentials_and_fails_closed_without_a_key() {
     write_key(&current, NEW);
     assert!(command.output().unwrap().status.success());
     std::fs::remove_file(previous).unwrap();
-    assert!(!command.output().unwrap().status.success());
+    let mismatch = command.output().unwrap();
+    assert!(!mismatch.status.success());
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr).contains("does not match the selected workspace")
+    );
 }
 
 #[tokio::test]

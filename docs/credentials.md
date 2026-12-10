@@ -630,6 +630,14 @@ checks the same post before writing.
 
 ## 6. Threat model
 
+`kirzner credentials list` opens the encrypted credential store to verify that
+the configured key matches the selected workspace before listing metadata.
+Missing or unusable key sources and a key that does not match the workspace
+have separate redacted diagnostics; database and storage failures remain
+distinct. The hash-only form of direct Bluesky reply approval reads credential
+metadata without opening the encrypted store. The hash-approved reply still
+opens the store before using a credential.
+
 | Threat | Mitigation | Residual risk or non-goal |
 | --- | --- | --- |
 | Database or backup stolen without the master key | AES-GCM envelopes and a separately held KEK | Display metadata and activity remain visible. |
