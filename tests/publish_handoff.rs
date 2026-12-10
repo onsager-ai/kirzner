@@ -64,6 +64,8 @@ fn dev_draft_preview_preserves_exact_inputs_and_never_opens_the_store() {
         markdown.to_str().unwrap(),
         "--tags",
         "rust,opensource,cli,devtools",
+        "--disclosure",
+        "none",
     ];
     let run = |args: &[&str]| {
         Process::new(env!("CARGO_BIN_EXE_kirzner"))
@@ -86,17 +88,28 @@ fn dev_draft_preview_preserves_exact_inputs_and_never_opens_the_store() {
             "method": "POST",
             "account_id": 12345,
             "version": 7,
+            "disclosure": "none",
             "payload": {"article": {
                 "title": "A synthetic article",
                 "body_markdown": body,
                 "canonical_url": canonical,
                 "tags": ["rust", "opensource", "cli", "devtools"],
                 "published": false,
-                "ai_disclosure_level": "some_ai"
+                "ai_disclosure_level": "no_ai"
             }}
         })
     );
     assert_eq!(preview(&args), original);
+    let mut assisted = args;
+    assisted[15] = "some_ai";
+    let assisted = preview(&assisted);
+    assert_eq!(assisted["review"]["disclosure"], "some_ai");
+    assert_eq!(
+        assisted["review"]["payload"]["article"]["ai_disclosure_level"],
+        "some_ai"
+    );
+    assert_ne!(assisted["review_sha256"], original["review_sha256"]);
+    assert!(!run(&args[..14]).status.success());
 
     for (index, replacement) in [
         (3, "12346"),
@@ -111,6 +124,36 @@ fn dev_draft_preview_preserves_exact_inputs_and_never_opens_the_store() {
             original["review_sha256"]
         );
     }
+    let mut public_preview = args.to_vec();
+    public_preview[1] = "preview-dev-publication";
+    public_preview.extend(["--draft-id", "83"]);
+    let public_review = preview(&public_preview);
+    assert_eq!(
+        public_review["review"]["destination"],
+        "https://dev.to/api/articles/83"
+    );
+    assert_eq!(
+        public_review["review"]["payload"]["article"]["published"],
+        true
+    );
+    assert_eq!(public_review["review"]["writer_policy"], "kirzner-only");
+    assert_ne!(public_review["approval_sha256"], original["review_sha256"]);
+    public_preview[17] = "84";
+    assert_ne!(
+        preview(&public_preview)["approval_sha256"],
+        public_review["approval_sha256"]
+    );
+    public_preview[1] = "publish-dev-draft";
+    public_preview.extend([
+        "--credential",
+        "synthetic-id",
+        "--approval-hash",
+        "synthetic-approval",
+    ]);
+    assert!(!run(&public_preview).status.success());
+    public_preview.extend(["--writer-policy", "unknown"]);
+    assert!(!run(&public_preview).status.success());
+
     fs::write(&markdown, body.replace("\r\n", "\n")).unwrap();
     assert_ne!(preview(&args)["review_sha256"], original["review_sha256"]);
 
@@ -127,8 +170,14 @@ fn dev_draft_preview_preserves_exact_inputs_and_never_opens_the_store() {
     let mut public = args.to_vec();
     public.extend(["--published", "true"]);
     assert!(!run(&public).status.success());
-    fs::write(&markdown, "---\npublished: true\n---\nBody\n").unwrap();
-    assert!(!run(&args).status.success());
+    for front_matter in [
+        "---\npublished: true\n---\nBody\n",
+        "--- {published: true, title: Override}\n---\nBody\n",
+        " \u{feff}\r\n--- {published: true}\r\n---\r\nBody\r\n",
+    ] {
+        fs::write(&markdown, front_matter).unwrap();
+        assert!(!run(&args).status.success());
+    }
     assert!(!data.exists());
 }
 

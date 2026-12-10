@@ -97,6 +97,12 @@ pub enum Error {
     ApprovalMismatch,
     #[error("LinkedIn publication outcome is unknown. Check LinkedIn before trying again")]
     PublishUnknown,
+    #[error("DEV draft outcome is unknown")]
+    DevDraftUnknown,
+    #[error(
+        "Another approved version already claimed this account and canonical URL. Check DEV and use the original review to reconcile."
+    )]
+    DevDraftHeld,
     #[error("X approval hash does not match the publication")]
     XApprovalMismatch,
     #[error("X publication outcome is unknown. Check X before trying again")]
@@ -136,6 +142,8 @@ impl Error {
             Self::LinkedInRedirectMismatch => "linkedin_redirect_mismatch",
             Self::ApprovalMismatch => "approval_mismatch",
             Self::PublishUnknown | Self::XPublishUnknown => "publish_unknown",
+            Self::DevDraftUnknown => "dev_draft_unknown",
+            Self::DevDraftHeld => "dev_draft_held",
             Self::XApprovalMismatch => "approval_mismatch",
             Self::XIncompleteLookup => "x_incomplete_lookup",
             Self::PartialBluesky => "partial_bluesky_environment",
@@ -147,6 +155,7 @@ impl Error {
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     Bluesky,
+    Dev,
     #[serde(rename = "github")]
     GitHub,
     #[serde(rename = "linkedin")]
@@ -163,6 +172,7 @@ impl Provider {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Bluesky => "bluesky",
+            Self::Dev => "dev",
             Self::GitHub => "github",
             Self::LinkedIn => "linkedin",
             Self::Vercel => "vercel",
@@ -177,7 +187,7 @@ impl Provider {
     pub fn kind(self) -> &'static str {
         match self {
             Self::Bluesky => "app_password",
-            Self::GitHub | Self::Vercel => "api_token",
+            Self::Dev | Self::GitHub | Self::Vercel => "api_token",
             Self::LinkedIn | Self::X => "oauth_token",
             Self::Juejin | Self::Zhihu | Self::Xiaohongshu | Self::WechatOa => "browser_session",
         }
@@ -201,6 +211,7 @@ impl Provider {
     pub(crate) fn parse(value: &str) -> Result<Self> {
         match value {
             "bluesky" => Ok(Self::Bluesky),
+            "dev" => Ok(Self::Dev),
             "github" => Ok(Self::GitHub),
             "linkedin" => Ok(Self::LinkedIn),
             "vercel" => Ok(Self::Vercel),
@@ -246,6 +257,9 @@ pub enum TargetAction {
     PublishRelease,
     ReadProject,
     PublishDraft,
+    DevDraftCreate,
+    DevDraftRead,
+    DevPublish,
     MonitoringFetch,
     LinkedInOAuth,
     LinkedInVerify,
@@ -261,6 +275,9 @@ impl TargetAction {
             Self::PublishRelease => "publish.release",
             Self::ReadProject => "vercel.read_project",
             Self::PublishDraft => "publish.draft",
+            Self::DevDraftCreate => "dev.draft.create",
+            Self::DevDraftRead => "dev.draft.read",
+            Self::DevPublish => "dev.draft.publish",
             Self::MonitoringFetch => "monitoring.fetch",
             Self::LinkedInOAuth => "linkedin.oauth",
             Self::LinkedInVerify => "linkedin.verify",
@@ -320,6 +337,10 @@ pub enum Payload {
         identifier: String,
         password: String,
     },
+    Dev {
+        account_id: i64,
+        token: String,
+    },
     GitHub {
         token: String,
     },
@@ -377,7 +398,9 @@ impl Drop for Payload {
                 storage_state_json, ..
             } => storage_state_json.zeroize(),
             Self::Bluesky { password, .. } => password.zeroize(),
-            Self::GitHub { token } | Self::Vercel { token, .. } => token.zeroize(),
+            Self::Dev { token, .. } | Self::GitHub { token } | Self::Vercel { token, .. } => {
+                token.zeroize()
+            }
             Self::WechatApp { app_secret, .. } => app_secret.zeroize(),
             Self::LinkedInApp { client_secret, .. } | Self::XApp { client_secret, .. } => {
                 client_secret.zeroize()
@@ -403,12 +426,19 @@ impl Drop for Payload {
 }
 
 // These fixed, ASCII field names are already in RFC 8785 sort order.
-// All payload values are strings, so no number normalization is necessary.
+// Numeric account IDs are serialized as integers.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct BlueskyPayload<T> {
     identifier: T,
     password: T,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DevPayload<T> {
+    account_id: i64,
+    token: T,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -500,6 +530,7 @@ impl Payload {
     pub fn provider(&self) -> Result<Provider> {
         Ok(match self {
             Self::Bluesky { .. } => Provider::Bluesky,
+            Self::Dev { .. } => Provider::Dev,
             Self::GitHub { .. } => Provider::GitHub,
             Self::Vercel { .. } => Provider::Vercel,
             Self::LinkedInApp { .. } | Self::LinkedInMember { .. } => Provider::LinkedIn,
@@ -534,6 +565,14 @@ impl Payload {
                 Self::Bluesky {
                     identifier: input.identifier,
                     password: input.password,
+                }
+            }
+            Provider::Dev => {
+                let input: DevPayload<String> =
+                    serde_json::from_slice(bytes).map_err(|_| Error::Invalid)?;
+                Self::Dev {
+                    account_id: input.account_id,
+                    token: input.token,
                 }
             }
             Provider::GitHub => {
@@ -609,6 +648,11 @@ impl Payload {
                 identifier,
                 password,
             } => crate::campaign::valid_bluesky_handle(identifier) && !password.is_empty(),
+            Self::Dev { account_id, token } => {
+                *account_id > 0
+                    && !token.is_empty()
+                    && token.bytes().all(|byte| byte.is_ascii_graphic())
+            }
             Self::GitHub { token } => !token.is_empty(),
             Self::Vercel {
                 project_id,
@@ -691,6 +735,10 @@ impl Payload {
                 identifier,
                 password,
             }),
+            Self::Dev { account_id, token } => serde_json::to_vec(&DevPayload {
+                account_id: *account_id,
+                token,
+            }),
             Self::GitHub { token } => serde_json::to_vec(&GitHubPayload { token }),
             Self::Vercel {
                 project_id,
@@ -763,7 +811,7 @@ impl Payload {
     fn secret(&self) -> Option<&str> {
         Some(match self {
             Self::Bluesky { password, .. } => password,
-            Self::GitHub { token } | Self::Vercel { token, .. } => token,
+            Self::Dev { token, .. } | Self::GitHub { token } | Self::Vercel { token, .. } => token,
             Self::LinkedInApp { client_secret, .. } => client_secret,
             Self::LinkedInMember { access_token, .. } | Self::XMember { access_token, .. } => {
                 access_token
@@ -812,6 +860,7 @@ mod tests {
     fn all_provider_wire_names_round_trip() {
         for provider in [
             Provider::Bluesky,
+            Provider::Dev,
             Provider::GitHub,
             Provider::LinkedIn,
             Provider::Vercel,

@@ -1,13 +1,16 @@
 //! Local publication handoffs. Adapters transform content for a founder to publish.
 mod article;
 mod bundle;
-mod dev;
+pub(crate) mod dev;
 mod platforms;
 mod video;
 
 pub use article::{Article, ArticleRecord, Asset};
 pub use bundle::Bundle;
-pub use dev::preview_dev_draft;
+pub use dev::{
+    DevDisclosure, DevDraftMode, DevDraftOutcome, DevDraftReview, DevPublication,
+    DevPublicationOutcome, execute_dev_draft,
+};
 pub use platforms::{PlatformInfo, is_valid_platform, platform_catalog};
 pub(crate) use platforms::{is_article_platform, supports_supervised_draft};
 pub use video::{VideoPackageInput, package_video};
@@ -44,6 +47,8 @@ pub enum PublishError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Credential(#[from] crate::credentials::Error),
     #[error("Could not resolve image {path}: {source}")]
     Image { path: String, source: io::Error },
 }

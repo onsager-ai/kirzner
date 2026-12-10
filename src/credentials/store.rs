@@ -395,6 +395,17 @@ impl Store {
         Ok(updated)
     }
 
+    /// Install or rotate the DEV key for the verified account in the local owner CLI.
+    pub async fn import_dev_key(&self, account_id: i64, token: &str) -> Result<Credential> {
+        let payload = Payload::Dev {
+            account_id,
+            token: token.to_owned(),
+        };
+        let verified = super::providers::LiveVerifier.verify(&payload).await?;
+        self.save_bound_credential(&Actor::system(), &payload, &verified, None)
+            .await
+    }
+
     /// Import a JSON document supplied by the operator from stdin or a secret file.
     pub async fn import_linkedin_app(&self, actor: &Actor, bytes: &[u8]) -> Result<Credential> {
         let payload = Payload::parse(Provider::LinkedIn, bytes)?;
@@ -1038,7 +1049,10 @@ fn check_replace(row: &Credential, version: i32, payload: &Payload) -> Result<()
         return Err(Error::Conflict);
     }
     let provider = payload.provider()?;
-    if row.provider != provider.as_str() || row.kind != payload.kind()? {
+    if row.provider != provider.as_str()
+        || row.kind != payload.kind()?
+        || matches!(payload, Payload::Dev { account_id, .. } if account_id.to_string() != row.account_label)
+    {
         return Err(Error::Invalid);
     }
     Ok(())

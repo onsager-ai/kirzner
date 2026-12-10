@@ -1,83 +1,116 @@
-# DEV article draft preview
+# Publish a blog article on DEV
 
-Prepare one human-authored English Markdown article that used meaningful AI
-assistance. Supply the Markdown body without YAML front matter, the title,
-the exact original English blog URL, the DEV account's numeric ID, and the
-local article version under review. Omit `--tags` for zero tags or pass up to
-four distinct lowercase alphanumeric DEV tag names. This example uses
-synthetic IDs and content.
+Use this flow for one personal DEV article with an exact canonical URL on
+`https://marvinzhang.dev/blog/`. Prepare the UTF-8 Markdown body, title, numeric
+DEV account ID, local article version and up to four distinct lowercase
+alphanumeric tags. Review the Markdown as it will appear on DEV. Kirzner sends
+the original bytes and rejects a leading `---` delimiter, including after a BOM or
+whitespace. Forem can read inline YAML after that delimiter and override JSON
+fields such as visibility, title, canonical URL, tags and disclosure.
+[Forem article model](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/models/article.rb#L1738) · [Pinned YAML parser](https://github.com/waiting-for-dev/front_matter_parser/tree/09a839ab9c04237df203af22c1c84f2a45a10ab6)
+
+Choose disclosure explicitly for each article.
+
+- `none` is for an article written without AI assistance. Kirzner sends Forem's
+  `no_ai` enum, which produces no AI badge on the article. Keep the authored body
+  unchanged. Forem's default `not_disclosed` represents an unanswered choice.
+- `some_ai` is for human-authored work that used meaningful AI assistance. Add
+  a short visible sentence to the original Markdown before review, such as
+  “I wrote this article and used AI to help edit it.” Say what accurately describes
+  the work and keep the sentence in the approved version. DEV uses `fully_autonomous`
+  for primarily AI-generated writing. This flow excludes that category and
+  AI-assisted promotional posts.
+  [DEV disclosure and community guidance](https://dev.to/llms.txt) · [Forem enum and badge predicate](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/models/concerns/ai_disclosable.rb)
+
+## Preview and create an unpublished draft
+
+The examples use synthetic values. Preview runs offline and includes the exact
+proposed JSON, destination, account, version and explicit disclosure choice.
 
 ```sh
 kirzner publish preview-dev-draft --account-id 12345 --version 7 \
   --canonical-url https://marvinzhang.dev/blog/synthetic-example \
-  --title 'A synthetic example' --markdown article-body.md --tags rust,opensource
+  --title 'A synthetic example' --markdown article-body.md \
+  --tags rust,opensource --disclosure none
 ```
 
-The preview contains the complete proposed request, including `published: false`
-and `ai_disclosure_level: "some_ai"`. Its digest covers the request, account ID,
-and supplied version. The command leaves the workspace and the remote account
-untouched. Record actual approval and remote evidence separately when a live
-connector is available. Review the actual authorship before selecting this flow.
-DEV uses `fully_autonomous` for primarily AI-produced content, even when a human
-reviewed or approved it. [DEV AI disclosure guidance](https://dev.to/llms.txt)
+After review, authorize creation by changing the subcommand to
+`create-dev-draft` and adding `--credential <id> --approval-hash <review_sha256>`.
+Kirzner authenticates the stored key with `GET /api/users/me` before making a
+durable claim for the account and canonical URL. It sends one `POST /api/articles`
+with `published: false`. After an exact creation response proves the draft ID,
+owner, content and native disclosure, it checks the same ID and approved
+fields in the signed-in user's unpublished list. The draft receipt describes
+what Kirzner verified at that time. The list omits the disclosure enum, so the
+receipt identifies disclosure **at creation**.
+[DEV API](https://dev.to/api/v1/openapi.json) · [Forem create and list actions](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/controllers/concerns/api/articles_controller.rb#L150) · [Creation view](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/views/api/v1/articles/show.json.jbuilder) · [Draft-list view](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/views/api/v1/articles/me.json.jbuilder)
 
-## API evidence and decision
+An uncertain attempt stays `unknown` and holds subsequent versions of that
+account and canonical URL. Run `reconcile-dev-draft` with the same flags and
+digest to check the exact saved ID. It only reads from DEV. If Kirzner lost the
+creation response or received one without the expected native enum, available
+list data cannot establish that receipt. Review DEV yourself before taking
+further action. The API's draft list is paginated and Kirzner checks its first
+page. A missing result always requires operator review.
 
-- DEV documents `POST /api/articles` for creation and
-  `PUT /api/articles/{id}` for updating the exact existing article. Both accept
-  the nested `article.ai_disclosure_level` field. DEV's public article API
-  returned `some_ai` with label `AI-assisted` for article `5218398`, confirming
-  the deployed public representation. In Forem source, the v1 controller
-  validates the field and permits it when the instance enables AI disclosure.
-  Front matter can override article fields, including `published`.
-  [DEV OpenAPI](https://dev.to/api/v1/openapi.json) · [Public article response](https://dev.to/api/articles/5218398) · [Forem controller](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/controllers/concerns/api/articles_controller.rb#L826) · [Forem front matter](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/models/article.rb#L1805)
-- `GET /api/users/me` authenticates the key and returns the numeric account ID.
-  `GET /api/articles/me/unpublished` lists that user's unpublished records.
-  Its OpenAPI schema reuses `ArticleIndex`, which lists the disclosure fields,
-  but upstream v1 draft-list serialization omits them in both the native path
-  and Jbuilder. By-ID `GET /api/articles/{id}` retrieves published records only.
-  The creation response can report the accepted disclosure at creation time.
-  A later read must establish the **current** disclosure on the persisted draft
-  before Kirzner uses publish approval. An article preview renders submitted
-  Markdown without reading an existing draft. Authenticated DEV draft read-back
-  remains unverified.
-  [DEV OpenAPI](https://dev.to/api/v1/openapi.json) · [Forem draft-list code](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/controllers/concerns/api/articles_controller.rb#L55) · [Forem draft-list view](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/views/api/v1/articles/me.json.jbuilder)
-- DEV documents no revision precondition or conditional update on the article
-  `PUT`. A matching read immediately before `PUT` still leaves a window for
-  concurrent edits. A visibility-only update could publish intervening edits.
-  Sending the reviewed bytes with the update could overwrite them. A local
-  lock covers Kirzner's own writes only, and read-back after the write cannot
-  protect against either effect. [DEV OpenAPI](https://dev.to/api/v1/openapi.json) · [Forem updater](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/services/articles/updater.rb)
+## Approve publication separately
 
-Keep the DEV CLI offline until the authenticated API can verify current draft
-metadata including disclosure, and the owner has decided how to handle concurrent
-edits. An owner-operated final publish in the DEV editor would be a separate
-scope decision. For API publishing, reserve writes in the existing request
-ledger. A draft-create intent that might already have reached DEV must hold
-replacements for the same account and canonical article. A publish intent must
-hold further writes to the same draft. Keep uncertain outcomes as `Unknown`
-until authenticated evidence confirms the saved draft or the exact approved
-public article. The publication approval must be separate from draft creation
-and current for that account, origin, remote draft ID, version, bytes, canonical
-URL and disclosure. Reconciliation reads must never send a replacement write.
+Edit a draft created by Kirzner only through Kirzner. Leave the DEV editor and
+other integrations untouched while using this workflow. DEV exposes no draft
+revision precondition. This release publishes the exact version Kirzner created.
+Review the draft and approve its public update separately.
 
-## Credential setup after the live connector is enabled
+```sh
+kirzner publish preview-dev-publication --draft-id 67890 --account-id 12345 \
+  --version 7 --canonical-url https://marvinzhang.dev/blog/synthetic-example \
+  --title 'A synthetic example' --markdown article-body.md \
+  --tags rust,opensource --disclosure none
+```
 
-The owner can generate an API key under **Settings → Extensions → DEV API Keys**
-once live setup is separately authorized. The future DEV credential option should
-use the existing owner-only **Settings → Credentials** masked input and encrypted
-store. Bind the key to `https://dev.to` and verify it with authenticated
-`GET /api/users/me` over that origin, comparing the numeric ID with the approved
-owner account before storing the credential or permitting any article request.
-The same read-only check verifies the configured account without publishing.
-For rotation, generate a replacement upstream, use **Replace** in the owner
-credential form, verify it against the same ID, then revoke the old key in DEV.
-Revoke the upstream key and the stored credential when retiring the connector.
-The current preview accepts no key. Keep keys out of command arguments,
-environment variables, logs and article files.
-[DEV key settings](https://dev.to/settings/extensions) · [Kirzner credential store](credentials.md)
+For publication, change the subcommand to `publish-dev-draft` and add
+`--credential <id> --approval-hash <approval_sha256> --writer-policy kirzner-only`.
+The digest covers the exact public request, version, draft ID, account, origin
+and disclosure. Before the update, Kirzner compares the authenticated draft
+with the review and prints differing fields if it detects a change. When DEV
+omits the draft's native disclosure, Kirzner uses the matching creation receipt
+and sends the explicitly approved enum in the same `PUT` as the reviewed fields.
+Kirzner verifies the ID, account, canonical URL, Markdown, title, tags and enum
+through the public API. An uncertain publication is held and never resent.
+[Forem public lookup and updater](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/controllers/concerns/api/articles_controller.rb#L114)
 
-The offline slice is roughly 1–2 engineering hours. Estimate 6–10 further hours
-for the encrypted provider, two approval and ledger transitions, reconciliation,
-and GitHub-hosted fixture coverage once the API and concurrency decisions are
-settled. That estimate excludes vendor changes and owner-authorized live acceptance.
+If the verified public article differs, Kirzner alerts the operator and asks
+Forem to set `published: false` on the same article using the author update
+endpoint. It checks the authenticated unpublished list and an anonymous
+by-ID 404, plus the old public web path if it can verify a simple DEV article
+URL. The rollback preserves the current content. Forem reprocesses stored
+Markdown, so a concurrent edit introducing YAML can override the rollback.
+A failed or unverifiable rollback requires immediate operator action. Cached
+copies and notifications may already have reached readers.
+[Forem author update policy](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/policies/article_policy.rb#L68) · [Upstream unpublish tests](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/spec/services/articles/updater_spec.rb#L248)
+
+## Install or rotate the owner key
+
+Once live setup is authorized, generate a key in **Settings → Extensions →
+DEV API Keys**. From the local owner account, pass it on private stdin to
+`kirzner credentials import-dev-key --account-id <approved-id>`. Use a password
+manager's piped output or redirect a privately owned `0600` file and remove the
+temporary file after import. Keep the key out of arguments, environment
+variables, logs and article files.
+
+Kirzner uses its existing master key file and encrypted credential store.
+Import first checks the numeric ID at `https://dev.to/api/users/me`, then shows
+the credential ID. Reimport with the same verified account to rotate in place,
+then revoke the old key in DEV. On retirement revoke both the DEV key and the
+stored credential. The client uses fixed HTTPS DEV endpoints and does not
+follow redirects or retry requests.
+[DEV key settings](https://dev.to/settings/extensions) · [Kirzner key files](self-hosting.md#credential-key-files)
+
+## Manual fallback
+
+If the connector is gated for the release slot, hand the approved Markdown,
+title, tags, canonical URL and native disclosure choice to the owner or
+designated publisher for paste and review in the DEV editor. Check for an
+existing draft or public article first if Kirzner recorded an uncertain effect.
+Check the final article and native disclosure in DEV before recording it as
+published. Connector behavior here is pinned to upstream source and synthetic
+fixtures. Authenticated DEV behavior still needs owner-authorized verification.
