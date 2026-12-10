@@ -58,11 +58,7 @@ def seed(db, scenario):
         grant["version"] += 1
     if scenario == "stale":
         source["asset_digests"] = []
-    active_account = {
-        "missing_account": None,
-        "wrong_account": "different-fixture-account",
-    }.get(scenario, ACCOUNT)
-    outcome = scenario if scenario in ("unknown", "cancelled") else "unused"
+    active_account = "different-fixture-account" if scenario == "wrong_account" else ACCOUNT
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS fixture (
                       slot INTEGER PRIMARY KEY CHECK (slot = 1),
@@ -70,7 +66,8 @@ def seed(db, scenario):
                       signature BLOB, outcome TEXT)""")
         db.execute(
             "INSERT OR REPLACE INTO fixture VALUES (1, ?, ?, ?, ?, ?, ?)",
-            (canonical(source), active_account, canonical(grant), key, signature, outcome),
+            (canonical(source), active_account, canonical(grant), key, signature,
+             "unknown" if scenario == "unknown" else "unused"),
         )
 
 

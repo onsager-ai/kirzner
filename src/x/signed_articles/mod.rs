@@ -3,7 +3,7 @@ mod approval;
 mod claim;
 
 use self::{
-    approval::{Destination, Handoff, check_draft, valid_request_id},
+    approval::{Destination, Handoff, OwnerKey, WebAuthnConfig, check_draft, valid_request_id},
     claim::{Claim, Record, State},
 };
 use super::{
@@ -11,7 +11,6 @@ use super::{
     articles::{ArticleWrites, RejectionPolicy},
 };
 use crate::credentials::{self, Payload, Provider};
-use crate::owner_assertion::{OwnerKey, WebAuthnConfig};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::{
@@ -109,7 +108,7 @@ impl Publisher {
         Ok(Self {
             x,
             destination: config.destination,
-            owner_key: OwnerKey::new(config.webauthn).map_err(|_| Error::PublishFailed)?,
+            owner_key: OwnerKey::new(config.webauthn)?,
             member_id,
             member,
             state_dir,

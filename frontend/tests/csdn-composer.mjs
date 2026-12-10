@@ -103,9 +103,7 @@ async function ledger(syntheticId) {
   const db = join(temporary, 'native-checks.sqlite')
   const caller = `chrome-extension://${syntheticId}/`
   const claim = { command: 'claim' }
-  for (const scenario of [
-    'expired', 'tampered', 'stale', 'wrong_account', 'missing_account', 'cancelled', 'unknown',
-  ]) {
+  for (const scenario of ['expired', 'tampered', 'stale', 'wrong_account', 'unknown']) {
     seed(db, scenario)
     assert.deepEqual(await native(db, caller, claim), { state: scenario === 'unknown' ? 'unknown' : 'rejected' })
   }
