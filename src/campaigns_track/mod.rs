@@ -796,7 +796,6 @@ async fn prepare_post_updates(
         .fetch_optional(&mut **tx)
         .await?;
         let Some((slug, seq)) = existing else {
-            post.require_all_channels()?;
             continue;
         };
         if slug != post.slug {

@@ -429,6 +429,65 @@ async fn cli_upsert_updates_pending_content_and_preserves_owner_publication() {
 }
 
 #[tokio::test]
+async fn cli_upsert_stages_one_channel_for_a_new_post_without_other_channel_rows() {
+    let fixture = Fixture::new();
+    let initial = fixture.manifest(&manifest());
+    let import = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+        .env("KIRZNER_DATA_DIR", &fixture.root)
+        .args(["campaign-track", "import"])
+        .arg(initial)
+        .output()
+        .unwrap();
+    assert!(import.status.success(), "{:?}", import.stderr);
+
+    let single_channel = json!({
+        "slug":"synthetic-warmup", "title":"Synthetic warm-up",
+        "description":"Fixture content only", "start_date":"2026-12-02", "end_date":"2026-12-07",
+        "posts":[{
+            "seq":3, "slug":"single-bluesky", "title":"Synthetic Bluesky draft",
+            "target_date":"2026-12-05", "approval_ref":"synthetic-review",
+            "channels":[{
+                "channel":"bluesky", "mode":"auto", "status":"draft",
+                "copy_text":"Exact synthetic draft text",
+                "target_url":"https://example.com/exact-destination"
+            }]
+        }]
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+        .env("KIRZNER_DATA_DIR", &fixture.root)
+        .args(["campaign-track", "import", "--upsert"])
+        .arg(fixture.manifest(&single_channel))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let post = result["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|post| post["id"] == "single-bluesky")
+        .unwrap();
+    assert_eq!(post["channels"].as_array().unwrap().len(), 1);
+    let item = &post["channels"][0];
+    assert_eq!(item["id"], "single-bluesky:bluesky");
+    assert_eq!(item["draft_version"], 1);
+    assert_eq!(item["channel"], "bluesky");
+    assert_eq!(item["copy_text"], "Exact synthetic draft text");
+    assert_eq!(item["target_url"], "https://example.com/exact-destination");
+    let db = sqlx::SqlitePool::connect(&fixture.database())
+        .await
+        .unwrap();
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM campaign_channel_items WHERE post_id = 'single-bluesky'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1);
+    db.close().await;
+}
+
+#[tokio::test]
 async fn review_routes_require_owner_and_upsert_only_fulfills_a_revision_when_copy_changes() {
     let fixture = Fixture::new();
     let store = fixture.store().await;
