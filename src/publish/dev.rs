@@ -388,12 +388,16 @@ trait Transport {
 
 impl Transport for Client {
     async fn send(&self, request: Request) -> DevResult<(StatusCode, Value)> {
+        let is_html = request
+            .headers()
+            .get("accept")
+            .is_some_and(|accept| accept == "text/html");
         let response = self
             .execute(request)
             .await
             .map_err(|_| Error::ProviderUnavailable)?;
         let status = response.status();
-        if !status.is_success() {
+        if is_html || !status.is_success() {
             return Ok((status, Value::Null));
         }
         let bytes = bounded_body(response, 8 * 1024 * 1024)
@@ -443,6 +447,22 @@ async fn request(
         return Err(Error::ProviderUnavailable);
     }
     Ok(document)
+}
+
+async fn web_article_absent(api: &impl Transport, url: &str) -> bool {
+    let mut request = Request::new(
+        Method::GET,
+        Url::parse(url).expect("validated DEV article URL"),
+    );
+    request
+        .headers_mut()
+        .insert("accept", HeaderValue::from_static("text/html"));
+    request
+        .headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-cache"));
+    api.send(request)
+        .await
+        .is_ok_and(|(status, _)| status == StatusCode::NOT_FOUND)
 }
 
 #[cfg(test)]

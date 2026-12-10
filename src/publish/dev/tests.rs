@@ -40,14 +40,17 @@ impl Transport for Fake {
         assert_eq!(request.url().as_str(), expected.endpoint);
         if expected.method == Method::GET && matches!(expected.endpoint, PUBLIC_API | PUBLIC_URL) {
             assert!(!request.headers().contains_key("api-key"));
+            assert!(!request.headers().contains_key("authorization"));
         } else {
             assert_eq!(request.headers()["api-key"], TOKEN);
             assert!(request.headers()["api-key"].is_sensitive());
         }
-        assert_eq!(
-            request.headers()["accept"],
+        let accept = if expected.endpoint == PUBLIC_URL {
+            "text/html"
+        } else {
             "application/vnd.forem.api-v1+json"
-        );
+        };
+        assert_eq!(request.headers()["accept"], accept);
         let body = request
             .body()
             .map(|body| serde_json::from_slice::<Value>(body.as_bytes().unwrap()).unwrap());
@@ -553,7 +556,7 @@ async fn rollback_status_is_unknown_when_front_matter_can_keep_article_public() 
         rollback(),
         get(UNPUBLISHED, json!([])),
         get(PUBLIC_API, public_article("no_ai")),
-        get(PUBLIC_URL, json!({})),
+        get(PUBLIC_URL, Value::Null),
     ]);
     let pool = business.dev_draft_pool();
     let outcome = publication
@@ -568,6 +571,40 @@ async fn rollback_status_is_unknown_when_front_matter_can_keep_article_public() 
             .execute(pool, &fake, TOKEN, &digest, |_| {})
             .await,
         Ok(outcome)
+    );
+    fake.done();
+}
+
+#[tokio::test]
+async fn rollback_is_unknown_when_api_returns_404_but_web_page_is_public() {
+    let review = review(DevDisclosure::None, 1);
+    let business = BusinessStore::connect("sqlite::memory:").await.unwrap();
+    saved_draft(&business, &review).await;
+    let publication = DevPublication::new(&review, DRAFT).unwrap();
+    let digest = publication_digest(&publication);
+    let pool = business.dev_draft_pool();
+    let fake = Fake::with([
+        owner(),
+        get(UNPUBLISHED, json!([unpublished()])),
+        publish("no_ai", Ok((StatusCode::OK, json!({})))),
+        get(PUBLIC_API, public_article("some_ai")),
+        rollback(),
+        get(UNPUBLISHED, json!([unpublished()])),
+        missing(PUBLIC_API),
+        get(PUBLIC_URL, Value::Null),
+    ]);
+    let outcome = publication
+        .execute(pool, &fake, TOKEN, &digest, |_| {})
+        .await;
+    assert!(matches!(
+        outcome,
+        Ok(DevPublicationOutcome::RollbackUnknown { .. })
+    ));
+    assert_eq!(
+        publication
+            .execute(pool, &fake, TOKEN, &digest, |_| {})
+            .await,
+        outcome
     );
     fake.done();
 }
@@ -607,16 +644,40 @@ async fn rollback_checks_public_absence_even_when_private_lookup_fails() {
 }
 
 #[tokio::test]
-async fn public_mismatch_alert_survives_failed_outcome_writes() {
+async fn alert_and_rollback_precede_the_failed_outcome_write() {
+    struct CheckOutcomeWriteOrder<'a> {
+        fake: Fake,
+        pool: &'a SqlitePool,
+    }
+
+    impl Transport for CheckOutcomeWriteOrder<'_> {
+        async fn send(&self, request: Request) -> DevResult<(StatusCode, Value)> {
+            let attempts: i64 = sqlx::query_scalar("SELECT count(*) FROM outcome_write_attempts")
+                .fetch_one(self.pool)
+                .await
+                .unwrap();
+            assert_eq!(attempts, 0, "DEV requests must precede outcome persistence");
+            self.fake.send(request).await
+        }
+    }
+
     let review = review(DevDisclosure::None, 1);
     let business = BusinessStore::connect("sqlite::memory:").await.unwrap();
     saved_draft(&business, &review).await;
     let publication = DevPublication::new(&review, DRAFT).unwrap();
     let digest = publication_digest(&publication);
     let pool = business.dev_draft_pool();
+    sqlx::query("CREATE TABLE outcome_write_attempts (native_id INTEGER NOT NULL)")
+        .execute(pool)
+        .await
+        .unwrap();
+    // RAISE(FAIL) leaves the preceding marker insert visible when the update fails.
     sqlx::query(
         "CREATE TRIGGER fail_outcome BEFORE UPDATE ON dev_publication_claims
-         BEGIN SELECT RAISE(ABORT, 'synthetic outcome write failure'); END",
+         BEGIN
+             INSERT INTO outcome_write_attempts VALUES (NEW.native_id);
+             SELECT RAISE(FAIL, 'synthetic outcome write failure');
+         END",
     )
     .execute(pool)
     .await
@@ -631,23 +692,29 @@ async fn public_mismatch_alert_survives_failed_outcome_writes() {
         missing(PUBLIC_API),
         missing(PUBLIC_URL),
     ]);
+    let api = CheckOutcomeWriteOrder { fake, pool };
     let mut alert_sent = false;
     let result = publication
-        .execute(pool, &fake, TOKEN, &digest, |alert| {
+        .execute(pool, &api, TOKEN, &digest, |alert| {
             assert_eq!(
                 alert,
                 "The public DEV article differs from approval. Check immediately that it is private."
             );
-            assert_eq!(fake.0.borrow().front().unwrap().payload, rollback().payload);
+            assert_eq!(api.fake.0.borrow().front().unwrap().payload, rollback().payload);
             alert_sent = true;
         })
         .await;
     assert!(alert_sent);
     assert!(matches!(result, Ok(DevPublicationOutcome::Unknown { .. })));
-    fake.done();
+    api.fake.done();
+    let attempts: Vec<i64> = sqlx::query_scalar("SELECT native_id FROM outcome_write_attempts")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    assert_eq!(attempts, [DRAFT]);
     assert_eq!(
         publication
-            .execute(pool, &fake, TOKEN, &digest, |_| {})
+            .execute(pool, &api, TOKEN, &digest, |_| {})
             .await,
         result
     );

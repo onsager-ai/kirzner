@@ -1,7 +1,7 @@
 use super::{
     ARTICLES, Actor, BusinessStore, DevDraftReview, DevResult, Error, Keys, Method, Result,
     SqlitePool, StatusCode, TargetAction, Transport, UNPUBLISHED, Value, authenticate,
-    has_front_matter_delimiter, invalid, json, live, request, sha256,
+    has_front_matter_delimiter, invalid, json, live, request, sha256, web_article_absent,
 };
 use serde::{Deserialize, Serialize};
 
@@ -234,14 +234,7 @@ impl<'a> DevPublication<'a> {
                 "The public DEV article differs from approval. Check immediately that it is private."
             };
             alert_operator(alert);
-            let pending = DevPublicationOutcome::RollbackUnknown {
-                article_id: self.draft_id,
-                alert: alert.into(),
-                differences: differences.clone(),
-            };
-            // Persist the alert before the attempt. A failed local write must
-            // not stop an authorized rollback of the verified article.
-            let _ = self.record(pool, &pending).await;
+            // The existing claim holds further attempts while rollback is in flight.
             if self
                 .rollback(
                     api,
@@ -261,7 +254,11 @@ impl<'a> DevPublication<'a> {
                     differences,
                 }
             } else {
-                pending
+                DevPublicationOutcome::RollbackUnknown {
+                    article_id: self.draft_id,
+                    alert: alert.into(),
+                    differences,
+                }
             }
         };
         if self.record(pool, &outcome).await.is_err() {
@@ -313,9 +310,7 @@ impl<'a> DevPublication<'a> {
         .await
         .is_ok();
         let web_absent = if let Some(url) = public_url {
-            request(api, None, Method::GET, url, None, StatusCode::NOT_FOUND)
-                .await
-                .is_ok()
+            web_article_absent(api, url).await
         } else {
             true
         };

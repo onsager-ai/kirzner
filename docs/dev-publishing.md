@@ -80,10 +80,11 @@ appears as a difference. An uncertain publication is held and never resent.
 [Forem public lookup and updater](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/controllers/concerns/api/articles_controller.rb#L114)
 
 If the verified public article differs, Kirzner alerts the operator on stderr
-before asking Forem to set `published: false` on the same article using the
-author update endpoint. It checks the authenticated unpublished list and an
-anonymous by-ID 404, plus the old public web path if it can verify a simple
-DEV article URL. The rollback preserves the current content. Forem reprocesses stored
+and immediately asks Forem to set `published: false` on the same article using the
+author update endpoint. Before recording the outcome, it checks the authenticated
+unpublished list and an anonymous by-ID 404. If it can verify a simple DEV article
+URL, it also requires an anonymous 404 when requesting that page as HTML. The
+rollback preserves the current content. Forem reprocesses stored
 Markdown, so a concurrent edit introducing YAML can override the rollback.
 A failed or unverifiable rollback requires immediate operator action. Cached
 copies and notifications may already have reached readers.
