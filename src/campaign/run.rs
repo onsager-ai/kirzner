@@ -2,8 +2,8 @@
 // Licensed under the BSD-3-Clause License; see THIRD_PARTY_NOTICES.md.
 use super::{
     ActionRecord, Bluesky, BlueskyIntent, BlueskyReply, CampaignAction, CampaignStore,
-    ExecutionEntry, GitHubReleases, Intent, Milestone, RecordStatus, ReleaseIntent, Step,
-    StrongRef, approval_batch, approved, bluesky,
+    ExecutionEntry, GitHubReleases, Intent, Milestone, RecordStatus, ReleaseBodyUpdateIntent,
+    ReleaseIntent, Step, StrongRef, approval_batch, approved, bluesky,
     format::{ABSENCE_SOURCE, parse_timestamp},
     github, in_window, timestamp,
 };
@@ -276,6 +276,19 @@ async fn execute_release(
     action: &CampaignAction,
     previously_public: bool,
 ) -> Result<CampaignResult, String> {
+    if let Some(update) = &action.release_body_update {
+        let intent = ReleaseBodyUpdateIntent {
+            repo: action.repo.clone().expect("GitHub action has a repository"),
+            account: action
+                .account
+                .clone()
+                .expect("GitHub action has an account"),
+            tag: action.tag.clone().expect("GitHub action has a tag"),
+            commit: action.commit.clone(),
+            release_body_update: update.clone(),
+        };
+        return execute_release_update(store, github, action, intent).await;
+    }
     let intent = ReleaseIntent {
         repo: action.repo.clone().expect("GitHub action has a repository"),
         account: action
@@ -316,6 +329,32 @@ async fn execute_release(
         return Ok(blocked(&action.item, reason));
     }
     record_release(store, record, github.lookup(&intent).await)
+}
+
+async fn execute_release_update(
+    store: &mut CampaignStore,
+    github: &GitHubReleases,
+    action: &CampaignAction,
+    intent: ReleaseBodyUpdateIntent,
+) -> Result<CampaignResult, String> {
+    let mut record = reservation(action, Intent::ReleaseBodyUpdate(intent.clone()));
+    match github.verify_update_target(&intent).await {
+        Ok(true) => {}
+        Ok(false) => {
+            let reason = "The release no longer matches the reviewed ID, tag, or prior body. Review it in GitHub before preparing another update.";
+            record.intent = None;
+            record.status = Some(RecordStatus::Rejected);
+            record.reason = Some(reason.into());
+            append(store, record)?;
+            return Ok(blocked(&action.item, reason));
+        }
+        Err(reason) => return Ok(blocked(&action.item, reason)),
+    }
+    if let Some(result) = reserve(store, &mut record)? {
+        return Ok(result);
+    }
+    github.update_body(&intent).await;
+    record_release(store, record, github.lookup_updated_body(&intent).await)
 }
 
 fn preflight_bluesky(
@@ -540,6 +579,10 @@ async fn run(
             }
             Some(Intent::Retired(_)) => CampaignResult::new(&record.item, "unknown", Some("A retired adapter left an unresolved write. Verify it before publishing an amended plan.".into())),
             Some(Intent::Release(intent)) => record_release(&mut store, record, github.lookup(&intent).await)?,
+            Some(Intent::ReleaseBodyUpdate(intent)) => {
+                let lookup = github.lookup_updated_body(&intent).await;
+                record_release(&mut store, record, lookup)?
+            }
             None => record_release(&mut store, record, github::Lookup::Absent)?,
         };
         results.push(result);

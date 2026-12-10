@@ -241,6 +241,36 @@ A later approved run checks that same record key before writing. If a crashed
 process leaves `.kirzner.lock`, confirm that no campaign command is active
 before removing the empty lock directory and running again.
 
+### Update existing GitHub release notes
+
+For a release in a public repository, use a campaign item with
+`release_body_update` and the existing release's numeric ID, tag, and exact
+current body. Use `expected_body: null` if GitHub reports no body.
+
+```yaml
+  - id: correct-release-notes
+    target: github/example/project
+    account: release-editor
+    steps: [publish]
+    tag: v1.2.3
+    release_body_update:
+      release_id: 123456
+      expected_body: "Original notes\n"
+      body: "Corrected notes\n"
+```
+
+Run `campaign plan` to see the item ID, both bodies, and the review digest
+offline. Approve that version with `campaign approve` before running it.
+The runner checks the public release immediately before sending a single
+body-only PATCH. GitHub's release update endpoint provides no documented
+compare-and-swap guarantee between that check and the write.
+
+If the live ID, tag, or body differs, check the release in GitHub before
+preparing and approving a new item. If a write is reported as unknown,
+rerun the campaign to check the saved intent against the public release.
+The runner uses public read-back for that item until it confirms the exact
+approved body on the same release.
+
 ## Campaign tracking and phone handoffs
 
 Run `kirzner campaign-track import manifest.json` with the same

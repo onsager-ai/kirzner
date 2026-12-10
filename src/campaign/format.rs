@@ -126,6 +126,28 @@ pub struct PlanItem {
         skip_serializing_if = "Option::is_none"
     )]
     pub reply_to_request_key: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "defined",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub release_body_update: Option<ReleaseBodyUpdate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseBodyUpdate {
+    pub release_id: u64,
+    // Explicit null means the release has no body. Omission is an error.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub expected_body: Option<String>,
+    pub body: String,
+}
+
+impl ReleaseBodyUpdate {
+    fn is_valid(&self) -> bool {
+        self.release_id != 0 && self.expected_body.as_ref() != Some(&self.body)
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -379,6 +401,7 @@ pub struct ActionRecord {
 #[serde(untagged)]
 pub enum Intent {
     Release(ReleaseIntent),
+    ReleaseBodyUpdate(ReleaseBodyUpdateIntent),
     Bluesky(BlueskyIntent),
     Retired(RetiredIntent),
 }
@@ -396,6 +419,20 @@ pub struct ReleaseIntent {
     pub commit: Option<String>,
     pub title: String,
     pub body: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseBodyUpdateIntent {
+    pub repo: String,
+    pub account: String,
+    pub tag: String,
+    #[serde(
+        default,
+        deserialize_with = "defined",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub commit: Option<String>,
+    pub release_body_update: ReleaseBodyUpdate,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -549,6 +586,15 @@ fn validate_plan(plan: &Plan) -> Result<(), String> {
             || item.account.as_ref().is_some_and(String::is_empty)
             || item.tag.as_ref().is_some_and(String::is_empty)
             || item.commit.as_deref().is_some_and(|v| !valid_hex(v, 40))
+            || item.release_body_update.as_ref().is_some_and(|update| {
+                !update.is_valid()
+                    || !item.target.starts_with("github/")
+                    || item.content.is_some()
+                    || item
+                        .steps
+                        .as_deref()
+                        .is_none_or(|steps| steps != ["publish"])
+            })
             || ((item.images.is_some() || item.reply_to_request_key.is_some())
                 && (!item.target.starts_with("bluesky/")
                     || item
@@ -601,7 +647,10 @@ fn validate_plan(plan: &Plan) -> Result<(), String> {
         {
             return Err(format!("Invalid dependency for {}", item.id));
         }
-        if item.steps.is_some() && (item.content.is_none() || item.mode.is_some()) {
+        if item.steps.is_some()
+            && ((item.content.is_none() && item.release_body_update.is_none())
+                || item.mode.is_some())
+        {
             return Err(format!("Invalid executable plan for {}", item.id));
         }
     }
@@ -675,6 +724,18 @@ impl Intent {
                     && !intent.account.is_empty()
                     && !intent.tag.is_empty()
                     && !intent.title.is_empty()
+                    && intent
+                        .commit
+                        .as_deref()
+                        .is_none_or(|commit| valid_hex(commit, 40))
+            }
+            Self::ReleaseBodyUpdate(intent) => {
+                repo_syntax(&intent.repo)
+                    && !intent.repo.ends_with("/.")
+                    && !intent.repo.ends_with("/..")
+                    && !intent.account.is_empty()
+                    && super::approval::valid_release_tag(&intent.tag)
+                    && intent.release_body_update.is_valid()
                     && intent
                         .commit
                         .as_deref()
