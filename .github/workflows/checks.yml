@@ -79,7 +79,8 @@ jobs:
           name: kirzner-staged-bundle-attempt-${{ github.run_attempt }}
       - run: printf '%s  kirzner-release.tar.gz\n' "$(cut -d' ' -f1 kirzner-release.tar.gz.sha256)" | sha256sum --check
       - run: tar -xzf kirzner-release.tar.gz
-      - run: npm --prefix frontend ci && frontend/node_modules/.bin/playwright-core install --with-deps chromium webkit
+      - id: browser-setup
+        run: npm --prefix frontend ci && frontend/node_modules/.bin/playwright-core install --with-deps chromium webkit
       - name: Verify pinned UI-28 bottom sheet checker
         run: |
           pin=6a5f797cee9173cbd4c41b4d1f631a07807852e1
@@ -101,6 +102,12 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
           curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 0 http://127.0.0.1:4317/api/health >/dev/null
           CHROMIUM_PATH="$(node -p 'require("./frontend/node_modules/playwright-core").chromium.executablePath()')" npm --prefix frontend run test:browser
+      - name: Capture one-time UI-29 Monitoring baseline
+        if: ${{ !cancelled() && steps.browser-setup.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/ui29-monitoring-baseline' }}
+        env:
+          KIRZNER_TEST_BINARY: ${{ github.workspace }}/kirzner
+          KIRZNER_FRONTEND_DIR: ${{ github.workspace }}/dist
+        run: node frontend/tests/ui29-monitoring-baseline.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

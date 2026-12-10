@@ -80,7 +80,7 @@ export async function withOwnerFixture(verify) {
     await Promise.race([ready(), exited.then(() => { throw new Error('Synthetic owner fixture exited before it was ready') })])
     await verify({
       origin, token: stdout.trim(), credentialId,
-      seedMonitoring: () => seedMonitoring(join(directory, 'kirzner.sqlite3')),
+      seedMonitoring: options => seedMonitoring(join(directory, 'kirzner.sqlite3'), options),
       seedCampaign: (manifest, options) => seedCampaign(directory, env, manifest, options),
     })
   } finally {
@@ -104,7 +104,7 @@ async function seedCampaign(directory, env, manifest, { upsert = false } = {}) {
   await exec(binary, ['campaign-track', 'import', ...(upsert ? ['--upsert'] : []), file], { env })
 }
 
-function seedMonitoring(path) {
+function seedMonitoring(path, { extraRankedPath = false } = {}) {
   const now = Date.now()
   const day = ago => new Date(now - ago * 86_400_000).toISOString().slice(0, 10)
   const at = ago => day(ago) + 'T00:00:00.000Z'
@@ -135,8 +135,19 @@ function seedMonitoring(path) {
       VALUES ('synthetic-comment', 'bluesky', '${articlePostUrl}', 'unreplied_comment', 'Synthetic raw comment omitted by the UI', '${at(0)}'),
              ('synthetic-unsafe-comment', 'bluesky', 'javascript:fixture', 'unreplied_comment', 'Synthetic unsafe link', '${at(0)}'),
              ('synthetic-other', 'vercel', 'https://example.com/other', 'failed_publish', 'Synthetic other attention', '${at(0)}');
-      COMMIT;
     `)
+    if (extraRankedPath) {
+      // Sorts first by request_path in the API, but second by 7d views in the UI.
+      // Leave the daily metric unknown so the existing seven-view bar is preserved.
+      db.prepare(`
+        INSERT INTO monitoring_page_view_snapshots
+          (platform, project_id, request_path, snapshot_date, project_slug, project_name, collected_at, window_day,
+           window_7d_start, window_7d_end, pageviews_7d)
+        VALUES ('vercel', 'synthetic-project', '/blog/secondary', ?, 'synthetic-blog', 'Synthetic blog', ?, ?, ?, ?, 19)
+      `).run(day(0), at(0), day(1), day(7), day(1))
+    }
+    db.exec('COMMIT')
+    return { today: day(0), yesterday: day(1) }
   } finally {
     db.close()
   }
