@@ -19,12 +19,22 @@ CSDN fill approvals and no independent verifier of the CSDN account active in
 a selected browser tab. A matching rendered handle, URL or editor layout
 supplies no account proof.
 
+Rust tests exercise the CSDN fill challenge with the same original-assertion
+verifier used for X. The synthetic challenge binds the fill action, attempt,
+proposal version, review hash, exact editor origin and URL, stable account ID,
+package digest, ordered asset digests, expiry and single-use request ID.
+The tests reject altered fields, expired approvals and assertions for the
+other operation. The browser fixture exercises SQLite claim and receipt
+behavior separately. Its grant and account observation are synthetic.
+
 Before enabling fill, connect a reviewed trusted approval producer and an
 independent active-account verifier. The native host must verify the original
 approval and bind the operation, exact attempt, version, reviewed hash,
 account, HTTPS origin, editor destination, package and assets. It must confirm
 the current approved SQLite attempt and its saved bytes, check for unresolved
 effects, and atomically consume the expiring grant before releasing text.
+Commit the consumed request ID and unresolved outcome in the same workspace
+transaction. An X claim file cannot participate in that transaction.
 The release and receipt must cover a crash or lost response by leaving an
 unresolved outcome until an operator reconciles it. Integrate that receipt
 with the existing attempt and preserve its original snapshot. A prepared

@@ -53,6 +53,14 @@ mod tests {
                 br#"{"state":"rejected"}"#.as_slice(),
             ),
             (
+                r#"{"command":"claim","account":"synthetic-account","grant":"synthetic-grant"}"#,
+                br#"{"state":"rejected"}"#.as_slice(),
+            ),
+            (
+                r#"{"command":"receipt","grant":"synthetic-grant","outcome":"prepared"}"#,
+                br#"{"state":"rejected"}"#.as_slice(),
+            ),
+            (
                 r#"{"command":"status","path":"/etc/passwd"}"#,
                 br#"{"state":"rejected"}"#.as_slice(),
             ),
