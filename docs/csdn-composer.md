@@ -109,7 +109,7 @@ window, delete the matching manifest from the per-user browser config, and
 remove the owner installation directory. Use manual Copy in Kirzner. Inspect
 CSDN itself for any draft created during use before attempting another fill.
 
-## Fresh-profile synthetic acceptance on build-sg
+## Fresh-profile synthetic offline acceptance
 
 Use the exact PR head commit with Node 24, frontend dependencies from the
 lockfile, Playwright Chromium, Python 3 with SQLite, and an available Linux
@@ -122,6 +122,22 @@ npm --prefix frontend ci
 frontend/node_modules/.bin/playwright-core install chromium
 node frontend/tests/csdn-composer.mjs --extension
 ```
+
+The `--extension` run registers a mock native host and rewrites the extension
+to use a synthetic origin and ID. It exercises fixture claims, receipts, the
+editor DOM and temporary permission cleanup; it does not run the production
+native host. To smoke-test the real locked host in a fresh profile, use a
+separate QA OS account and the reviewed binary and unmodified extension from
+the same commit. Follow registration steps 1–4 above under that QA account,
+then start Chromium with a new profile, for example
+`chromium --user-data-dir="$(mktemp -d)" about:blank`. In that profile's
+Extensions page, load the unpacked extension from the reviewed commit. Open a
+blank tab and click the composer. Expect **Automatic fill is unavailable** and
+a disabled Fill button. This confirms the real launcher, caller check and
+blocked status response work through native messaging. It needs no CSDN tab,
+login, permission grant, workspace database or credentials. The production
+host accepts only `status`; it cannot claim a draft or issue a receipt, so
+filling and receipt behavior remain covered only by the synthetic fixture.
 
 The command starts a clean profile with a throwaway extension ID and native
 host registration under a temporary config directory. It intercepts the
