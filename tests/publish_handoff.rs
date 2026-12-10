@@ -1658,8 +1658,19 @@ async fn platform_packages_preserve_markdown_and_support_manual_publication() {
         if platform == "wechat_oa" {
             let html = fs::read_to_string(bundle.join("article.html")).unwrap();
             assert!(html.starts_with("<!doctype html>"));
-            assert!(html.contains("src=\"assets/002-z.png\""));
-            assert!(html.contains("src=\"assets/003-a.png\""));
+            let assets = manifest["assets"].as_array().unwrap();
+            assert_eq!(assets.len(), 3);
+            for (index, asset) in assets.iter().enumerate() {
+                let path = asset["path"].as_str().unwrap();
+                let bytes = fs::read(bundle.join(path)).unwrap();
+                assert_eq!(asset["order"], index + 1);
+                assert_eq!(asset["sha256"], format!("{:x}", Sha256::digest(bytes)));
+                assert_eq!(
+                    html.contains(&format!("src=\"{path}\"")),
+                    index != 0,
+                    "The cover is a separate handoff asset and inline images appear in the HTML"
+                );
+            }
         }
         let tags = serde_json::json!(["Rust", "图文"]);
         if platform == "zhihu" {
