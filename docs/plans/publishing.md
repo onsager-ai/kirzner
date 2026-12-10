@@ -16,25 +16,28 @@ This plan records the current acceptance state and gates for publishing work. Ki
 
 ## Phase 1B — signed, coverless X Article
 
-**Implementation accepted with mock evidence; live acceptance pending.** Merged in [PR #313](https://github.com/onsager-ai/kirzner/pull/313) (`fbc7c402`). The first Article is coverless. A covered approval must never be converted into a coverless post. Any later cover support must prove a trusted binding between the approved image bytes and the provider media ID.
+**Implementation accepted with mock evidence; live acceptance pending.** Merged in [PR #313](https://github.com/onsager-ai/kirzner/pull/313) (`fbc7c402`). The first Article is coverless. Under decisions 3276 and 3338, the isolated publisher must verify the original owner-verified passkey assertion for the exact content hash and destination against trusted owner keys, and enforce one-time approval, before publishing. The installer must be fixed and run by the owner after a distinct owner phone approval. A covered approval must never be converted into a coverless post. Any later cover support must prove a trusted binding between the approved image bytes and the provider media ID.
+
+Under decision 3369, reject every supplied cover field before making a claim or writing to X. Preserve covered-content rejection and the future requirement for a trusted bytes-to-provider-ID binding.
 
 Live acceptance requires every gate below:
 
-1. Review the unit and installer.
-2. Establish a trusted approval producer.
-3. Obtain owner authorization to install it.
-4. Set up the scoped X app, callback, credit, and OAuth flow.
-5. Obtain a fresh access token.
-6. Obtain owner approval for the exact live X acceptance.
-7. Keep the operation bound to the approved content and coverless Article; stop on any mismatch or ambiguous outcome.
+1. Review the unit and fixed installer.
+2. Establish a trusted approval producer that creates the original owner-verified passkey assertion.
+3. Obtain a distinct owner phone approval, then have the owner run the fixed installer.
+4. Verify the assertion against trusted owner keys, bound to the exact content hash and destination, and enforce one-time approval.
+5. Set up the scoped X app, callback, credit, and OAuth flow.
+6. Obtain a fresh access token.
+7. Obtain separate owner approval for the exact live X acceptance.
+8. Keep the operation bound to the approved content and coverless Article; stop on any mismatch or ambiguous outcome.
 
 No single gate substitutes for another. Until all are met, report only mock verification.
 
 ## Phase 2B — personal, unverified WeChat OA
 
-**Preparatory work is approved in parallel; acceptance is fixture-only.** Reuse the existing supervised lifecycle. Fixture acceptance requires WeChat-compatible styled HTML, an explicit **Save Draft**, and read-back verification. Label all fixture evidence synthetic; it does not establish live editor behavior or publication.
+**Fixture acceptance is synthetic only.** Merged in [PR #315](https://github.com/onsager-ai/kirzner/pull/315) (`3d15000ca7bc35dcce295dccca64e9b9c6b8f337`). The fixture covers a WeChat-compatible styled paste, an explicit **Save Draft**, and matching read-back from Draft Box. An `Unknown` result requires reconciliation before continuing. These synthetic fixtures do not establish live editor behavior or publication.
 
-A live URL receipt is optional and separately gated. Any live step requires its own authorization, including desktop access, login/QR interaction, credentials, and installs. No WeChat API integration or allowlist is in scope. Keep final publication an operator action; record a live URL only as operator-supplied evidence.
+A live URL receipt is optional and separately gated. Any live step requires its own authorization, including desktop access, login/QR interaction, credentials, and installs. No WeChat API integration or allowlist is in scope. Keep final publication an operator action; record a live URL only as operator-supplied evidence. The fixture approval does not authorize any live step.
 
 ## Phase 3 — later work
 
