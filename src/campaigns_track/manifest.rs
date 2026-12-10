@@ -111,6 +111,28 @@ impl Manifest {
         }
         Ok(())
     }
+
+    pub(super) fn validate_single_draft(&self) -> Result<()> {
+        if self.posts.len() != 1 || self.posts[0].channels.len() != 1 {
+            return Err(Error::invalid(
+                "Stage draft requires exactly one post and one channel row",
+            ));
+        }
+        let channel = &self.posts[0].channels[0];
+        if channel.copy_text.trim().is_empty() {
+            return Err(Error::invalid("Stage draft requires nonempty copy text"));
+        }
+        if channel.status == "posted"
+            || channel.posted_url.is_some()
+            || channel.posted_at.is_some()
+            || channel.owner_steps.is_some()
+        {
+            return Err(Error::invalid(
+                "Stage draft cannot include publication evidence",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl PostInput {

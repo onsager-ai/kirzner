@@ -247,11 +247,21 @@ Run `kirzner campaign-track import manifest.json` with the same
 `KIRZNER_DATA_DIR` as the app, then open the Campaigns tab. Use a new slug and
 ID for a new approved batch. To update an existing campaign with the same ID
 and slug, run `kirzner campaign-track import --upsert manifest.json`. You can
-omit unchanged posts and channels. An upsert can also add a post with only its
-requested channel row, such as one Bluesky draft; the returned campaign detail
-contains that item's local ID and draft version. Existing posted channels
-retain their content, assets, and publication evidence. The initial full import
-continues to require all eight channel entries per post.
+omit unchanged posts and channels; adding a new post through import or upsert
+still requires all eight channel entries. Existing posted channels retain
+their content, assets, and publication evidence.
+
+To stage a single channel draft in an existing campaign, use the same manifest
+format with exactly one post and one channel row:
+
+```sh
+kirzner campaign-track stage-draft single-channel-manifest.json
+```
+
+This action always saves the row as a draft, even when `status` is omitted. It
+prints the local item ID, draft version, and a review hash that fingerprints the
+exact text and campaign link; the hash does not authorize delivery. A changed
+campaign link or text invalidates the review and advances the draft version.
 
 Run `kirzner campaign-track preflight <slug> [--post <post-slug>] [--json]`
 to check staged copy, local images, and stored credential status offline.

@@ -200,6 +200,14 @@ pub struct CampaignStore {
     pool: SqlitePool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct DraftReview {
+    pub item_id: String,
+    pub draft_version: i64,
+    /// A deterministic review fingerprint only; it does not authorize delivery.
+    pub review_hash: String,
+}
+
 impl CampaignStore {
     pub(crate) fn new(pool: SqlitePool) -> Self {
         Self { pool }
@@ -249,11 +257,55 @@ impl CampaignStore {
     }
 
     pub async fn import(&self, manifest_path: &Path, data_dir: &Path) -> Result<CampaignDetail> {
-        self.import_manifest(manifest_path, data_dir, false).await
+        self.import_manifest(manifest_path, data_dir, false, false)
+            .await
     }
 
     pub async fn upsert(&self, manifest_path: &Path, data_dir: &Path) -> Result<CampaignDetail> {
-        self.import_manifest(manifest_path, data_dir, true).await
+        self.import_manifest(manifest_path, data_dir, true, false)
+            .await
+    }
+
+    pub async fn stage_draft(&self, manifest_path: &Path, data_dir: &Path) -> Result<DraftReview> {
+        let manifest: Manifest = serde_json::from_slice(&fs::read(manifest_path)?)?;
+        manifest.validate_single_draft()?;
+        let post_id = manifest.posts[0]
+            .id
+            .as_deref()
+            .unwrap_or(&manifest.posts[0].slug)
+            .to_owned();
+        let channel = manifest.posts[0].channels[0].channel.clone();
+        let detail = self
+            .import_manifest_value(&manifest, manifest_path, data_dir, true, true)
+            .await?;
+        let post = detail
+            .posts
+            .iter()
+            .find(|post| post.post.id == post_id)
+            .ok_or_else(|| Error::invalid("Draft post is missing"))?;
+        let item = post
+            .channels
+            .iter()
+            .find(|item| item.state.channel == channel)
+            .ok_or_else(|| Error::invalid("Draft channel is missing"))?;
+        let bytes = serde_json::to_vec(&(
+            "kirzner-campaign-track-review-v1",
+            &detail.overview.campaign.id,
+            &post.post.id,
+            &item.state.channel,
+            &item.state.mode,
+            item.state.draft_version,
+            &item.state.target_url,
+            &item.state.copy_text,
+            &item.tags,
+            item.state.long_post,
+            &item.assets,
+        ))?;
+        Ok(DraftReview {
+            item_id: item.state.id.clone(),
+            draft_version: item.state.draft_version,
+            review_hash: crate::storage::sha256(&bytes),
+        })
     }
 
     async fn import_manifest(
@@ -261,9 +313,25 @@ impl CampaignStore {
         manifest_path: &Path,
         data_dir: &Path,
         upsert: bool,
+        stage_draft: bool,
     ) -> Result<CampaignDetail> {
         let manifest: Manifest = serde_json::from_slice(&fs::read(manifest_path)?)?;
+        self.import_manifest_value(&manifest, manifest_path, data_dir, upsert, stage_draft)
+            .await
+    }
+
+    async fn import_manifest_value(
+        &self,
+        manifest: &Manifest,
+        manifest_path: &Path,
+        data_dir: &Path,
+        upsert: bool,
+        stage_draft: bool,
+    ) -> Result<CampaignDetail> {
         manifest.validate(upsert)?;
+        if stage_draft {
+            manifest.validate_single_draft()?;
+        }
         let path = manifest_path.canonicalize()?;
         let directory = path
             .parent()
@@ -271,6 +339,18 @@ impl CampaignStore {
         let id = manifest.id.as_deref().unwrap_or(&manifest.slug);
         let now = now();
         let mut tx = self.pool.begin().await?;
+        if stage_draft {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM campaigns WHERE id = ? OR slug = ?)",
+            )
+            .bind(id)
+            .bind(&manifest.slug)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !exists {
+                return Err(Error::Conflict("Stage draft requires an existing campaign"));
+            }
+        }
         let written = sqlx::query(
             "INSERT INTO campaigns (id, slug, title, description, start_date, end_date, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -293,7 +373,7 @@ impl CampaignStore {
             return Err(Error::Conflict("Campaign ID or slug already exists"));
         }
         if upsert {
-            prepare_post_updates(&mut tx, id, &manifest).await?;
+            prepare_post_updates(&mut tx, id, &manifest, stage_draft).await?;
         }
         for post in &manifest.posts {
             let post_id = post.id.as_deref().unwrap_or(&post.slug);
@@ -342,17 +422,24 @@ impl CampaignStore {
                 let long_post = input
                     .long_post
                     .unwrap_or_else(|| existing.as_ref().is_some_and(|item| item.long_post));
-                let status = match &existing {
-                    _ if input.status == "posted" => "posted",
-                    Some(item)
-                        if item.copy_text == input.copy_text && item.long_post == long_post =>
-                    {
-                        item.status.as_str()
+                let status = if stage_draft {
+                    "draft"
+                } else {
+                    match &existing {
+                        _ if input.status == "posted" => "posted",
+                        Some(item) if item.target_url != input.target_url => "draft",
+                        Some(item)
+                            if item.copy_text == input.copy_text
+                                && item.long_post == long_post
+                                && item.target_url == input.target_url =>
+                        {
+                            item.status.as_str()
+                        }
+                        Some(item) if item.status == "approved" || item.revision_note.is_some() => {
+                            "draft"
+                        }
+                        _ => input.status.as_str(),
                     }
-                    Some(item) if item.status == "approved" || item.revision_note.is_some() => {
-                        "draft"
-                    }
-                    _ => input.status.as_str(),
                 };
                 let mut assets = Vec::with_capacity(input.assets.len());
                 for source in &input.assets {
@@ -389,16 +476,16 @@ impl CampaignStore {
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT(campaign_id, post_id, channel) DO UPDATE SET
                          previous_copy_text = CASE WHEN copy_text <> excluded.copy_text THEN copy_text ELSE previous_copy_text END,
-                         draft_version = draft_version + (copy_text <> excluded.copy_text OR long_post <> excluded.long_post),
-                         revision_note = CASE WHEN copy_text = excluded.copy_text AND long_post = excluded.long_post THEN revision_note END,
-                         revision_requested_at = CASE WHEN copy_text = excluded.copy_text AND long_post = excluded.long_post THEN revision_requested_at END,
+                         draft_version = draft_version + (copy_text <> excluded.copy_text OR long_post <> excluded.long_post OR target_url IS NOT excluded.target_url),
+                         revision_note = CASE WHEN copy_text = excluded.copy_text AND long_post = excluded.long_post AND target_url IS excluded.target_url THEN revision_note END,
+                         revision_requested_at = CASE WHEN copy_text = excluded.copy_text AND long_post = excluded.long_post AND target_url IS excluded.target_url THEN revision_requested_at END,
                          mode = excluded.mode, status = excluded.status, copy_text = excluded.copy_text, long_post = excluded.long_post,
                          tags_json = excluded.tags_json, target_url = excluded.target_url,
                          alt_text = excluded.alt_text, assets_json = excluded.assets_json,
                          posted_url = excluded.posted_url, posted_at = excluded.posted_at,
                          owner_steps = excluded.owner_steps, pack_steps = excluded.pack_steps,
                          notes = excluded.notes,
-                         approved_copy_text = CASE WHEN excluded.status = 'approved'
+                         approved_copy_text = CASE WHEN ? THEN NULL WHEN excluded.status = 'approved'
                              THEN excluded.copy_text ELSE approved_copy_text END",
                 )
                 .bind(id)
@@ -420,6 +507,7 @@ impl CampaignStore {
                 .bind(&input.notes)
                 .bind((status == "approved").then_some(input.copy_text.as_str()))
                 .bind(long_post)
+                .bind(stage_draft)
                 .execute(&mut *tx)
                 .await?;
                 if posted {
@@ -785,6 +873,7 @@ async fn prepare_post_updates(
     tx: &mut Transaction<'_, Sqlite>,
     campaign: &str,
     manifest: &Manifest,
+    stage_draft: bool,
 ) -> Result<()> {
     for post in &manifest.posts {
         let id = post.id.as_deref().unwrap_or(&post.slug);
@@ -796,6 +885,9 @@ async fn prepare_post_updates(
         .fetch_optional(&mut **tx)
         .await?;
         let Some((slug, seq)) = existing else {
+            if !stage_draft {
+                post.require_all_channels()?;
+            }
             continue;
         };
         if slug != post.slug {

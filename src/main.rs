@@ -26,6 +26,7 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish record --experiment <id> --version <n> --package-digest <sha256> \
     --url <https-url>\n  kirzner campaign <plan|status|approve|run> <campaign.md>\n  \
     kirzner campaign-track import [--upsert] <manifest.json>\n  \
+    kirzner campaign-track stage-draft <single-channel-manifest.json>\n  \
     kirzner campaign-track preflight <slug> [--post <post-slug>] [--json]\n  \
     kirzner campaign-track mark-posted --campaign <id-or-slug> --post <id-or-slug> \
     --channel <channel> [--posted-url <https-url>] [--owner-steps <n>]\n  \
@@ -499,6 +500,17 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             && verb == "preflight"
         {
             return campaign_preflight(&data, slug, options).await;
+        }
+        if let [verb, manifest] = rest
+            && verb == "stage-draft"
+        {
+            let store = open_business_store(&data).await?;
+            let review = store
+                .campaign_store()
+                .stage_draft(Path::new(manifest), &data)
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&review)?);
+            return Ok(ExitCode::SUCCESS);
         }
         let (manifest, upsert) = match rest {
             [verb, manifest] if verb == "import" && manifest != "--upsert" => (manifest, false),

@@ -429,7 +429,7 @@ async fn cli_upsert_updates_pending_content_and_preserves_owner_publication() {
 }
 
 #[tokio::test]
-async fn cli_upsert_stages_one_channel_for_a_new_post_without_other_channel_rows() {
+async fn cli_stage_draft_is_single_channel_nonapproving_and_binds_review_to_destination_and_text() {
     let fixture = Fixture::new();
     let initial = fixture.manifest(&manifest());
     let import = Command::new(env!("CARGO_BIN_EXE_kirzner"))
@@ -447,7 +447,7 @@ async fn cli_upsert_stages_one_channel_for_a_new_post_without_other_channel_rows
             "seq":3, "slug":"single-bluesky", "title":"Synthetic Bluesky draft",
             "target_date":"2026-12-05", "approval_ref":"synthetic-review",
             "channels":[{
-                "channel":"bluesky", "mode":"auto", "status":"draft",
+                "channel":"bluesky", "mode":"auto",
                 "copy_text":"Exact synthetic draft text",
                 "target_url":"https://example.com/exact-destination"
             }]
@@ -455,25 +455,33 @@ async fn cli_upsert_stages_one_channel_for_a_new_post_without_other_channel_rows
     });
     let output = Command::new(env!("CARGO_BIN_EXE_kirzner"))
         .env("KIRZNER_DATA_DIR", &fixture.root)
-        .args(["campaign-track", "import", "--upsert"])
+        .args(["campaign-track", "stage-draft"])
         .arg(fixture.manifest(&single_channel))
         .output()
         .unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let post = result["posts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|post| post["id"] == "single-bluesky")
+    assert_eq!(result["item_id"], "single-bluesky:bluesky");
+    assert_eq!(result["draft_version"], 1);
+    let first_hash = result["review_hash"].as_str().unwrap().to_owned();
+    let store = fixture.store().await;
+    let owner = store
+        .credential_database()
+        .issue_token(Scope::Owner, "synthetic-owner", &[])
+        .await
         .unwrap();
-    assert_eq!(post["channels"].as_array().unwrap().len(), 1);
-    let item = &post["channels"][0];
-    assert_eq!(item["id"], "single-bluesky:bluesky");
-    assert_eq!(item["draft_version"], 1);
-    assert_eq!(item["channel"], "bluesky");
-    assert_eq!(item["copy_text"], "Exact synthetic draft text");
-    assert_eq!(item["target_url"], "https://example.com/exact-destination");
+    let app = fixture.app(&store);
+    let approved = request(
+        &app,
+        "POST",
+        "/api/campaigns/synthetic-warmup/posts/single-bluesky/channels/bluesky/approve",
+        Some(json!({"draft_version":1})),
+        Some(owner.as_str()),
+    )
+    .await
+    .json();
+    assert_eq!(approved["status"], "approved");
+    assert_eq!(approved["approved_copy_text"], "Exact synthetic draft text");
     let db = sqlx::SqlitePool::connect(&fixture.database())
         .await
         .unwrap();
@@ -484,7 +492,139 @@ async fn cli_upsert_stages_one_channel_for_a_new_post_without_other_channel_rows
     .await
     .unwrap();
     assert_eq!(rows, 1);
+    let (status, approved_copy): (String, Option<String>) = sqlx::query_as(
+        "SELECT status, approved_copy_text FROM campaign_channel_items WHERE post_id = 'single-bluesky'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(status, "draft");
+    assert!(approved_copy.is_none());
+
+    let changed_destination = json!({
+        "slug":"synthetic-warmup", "title":"Synthetic warm-up",
+        "description":"Fixture content only", "start_date":"2026-12-02", "end_date":"2026-12-07",
+        "posts":[{
+            "seq":3, "slug":"single-bluesky", "title":"Synthetic Bluesky draft",
+            "target_date":"2026-12-05", "approval_ref":"synthetic-review",
+            "channels":[{"channel":"bluesky", "mode":"auto", "copy_text":"Exact synthetic draft text",
+                "target_url":"https://example.com/new-destination"}]
+        }]
+    });
+    let destination_output = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+        .env("KIRZNER_DATA_DIR", &fixture.root)
+        .args(["campaign-track", "stage-draft"])
+        .arg(fixture.manifest(&changed_destination))
+        .output()
+        .unwrap();
+    assert!(
+        destination_output.status.success(),
+        "{:?}",
+        destination_output.stderr
+    );
+    let destination_review: Value = serde_json::from_slice(&destination_output.stdout).unwrap();
+    assert_eq!(destination_review["draft_version"], 2);
+    assert_ne!(
+        destination_review["review_hash"].as_str().unwrap(),
+        first_hash
+    );
+    let (status, approved_copy): (String, Option<String>) = sqlx::query_as(
+        "SELECT status, approved_copy_text FROM campaign_channel_items WHERE post_id = 'single-bluesky'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(status, "draft");
+    assert!(approved_copy.is_none());
+
+    let changed_text = json!({
+        "slug":"synthetic-warmup", "title":"Synthetic warm-up",
+        "description":"Fixture content only", "start_date":"2026-12-02", "end_date":"2026-12-07",
+        "posts":[{
+            "seq":3, "slug":"single-bluesky", "title":"Synthetic Bluesky draft",
+            "target_date":"2026-12-05", "approval_ref":"synthetic-review",
+            "channels":[{"channel":"bluesky", "mode":"auto", "copy_text":"Changed synthetic text",
+                "target_url":"https://example.com/new-destination"}]
+        }]
+    });
+    let text_output = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+        .env("KIRZNER_DATA_DIR", &fixture.root)
+        .args(["campaign-track", "stage-draft"])
+        .arg(fixture.manifest(&changed_text))
+        .output()
+        .unwrap();
+    assert!(text_output.status.success(), "{:?}", text_output.stderr);
+    let text_review: Value = serde_json::from_slice(&text_output.stdout).unwrap();
+    assert_eq!(text_review["draft_version"], 3);
+    assert_ne!(
+        text_review["review_hash"],
+        destination_review["review_hash"]
+    );
+
+    let rejected_upsert = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+        .env("KIRZNER_DATA_DIR", &fixture.root)
+        .args(["campaign-track", "import", "--upsert"])
+        .arg(fixture.manifest(&single_channel))
+        .output()
+        .unwrap();
+    assert!(!rejected_upsert.status.success());
     db.close().await;
+}
+
+#[tokio::test]
+async fn cli_stage_draft_rejects_empty_or_malformed_channel_rows() {
+    let fixture = Fixture::new();
+    let initial = fixture.manifest(&manifest());
+    let import = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+        .env("KIRZNER_DATA_DIR", &fixture.root)
+        .args(["campaign-track", "import"])
+        .arg(initial)
+        .output()
+        .unwrap();
+    assert!(import.status.success(), "{:?}", import.stderr);
+
+    for channels in [
+        json!([]),
+        json!([{"channel":"", "mode":"auto", "copy_text":"synthetic"}]),
+        json!([{"channel":"bluesky", "mode":"auto", "copy_text":"  "}]),
+        json!([
+            {"channel":"bluesky", "mode":"auto", "copy_text":"synthetic"},
+            {"channel":"x", "mode":"auto", "copy_text":"synthetic"}
+        ]),
+    ] {
+        let input = json!({
+            "slug":"synthetic-warmup", "title":"Synthetic warm-up",
+            "description":"Fixture content only", "start_date":"2026-12-02", "end_date":"2026-12-07",
+            "posts":[{"seq":3, "slug":"malformed-draft", "title":"Synthetic draft",
+                "target_date":"2026-12-05", "approval_ref":"synthetic-review", "channels":channels}]
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+            .env("KIRZNER_DATA_DIR", &fixture.root)
+            .args(["campaign-track", "stage-draft"])
+            .arg(fixture.manifest(&input))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+    }
+}
+
+#[tokio::test]
+async fn first_import_still_requires_all_eight_channels() {
+    let fixture = Fixture::new();
+    let store = fixture.store().await;
+    let campaigns = store.campaign_store();
+    let mut partial = manifest();
+    partial["posts"][0]["channels"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    assert!(matches!(
+        campaigns
+            .import(&fixture.manifest(&partial), &fixture.root)
+            .await,
+        Err(Error::Invalid(message)) if message.contains("must specify all eight channels")
+    ));
+    assert!(campaigns.detail("synthetic-warmup").await.is_err());
 }
 
 #[tokio::test]
@@ -566,6 +706,37 @@ async fn review_routes_require_owner_and_upsert_only_fulfills_a_revision_when_co
     let approved = post("approve", Some(json!({"draft_version":2}))).await;
     assert_eq!(approved["status"], "approved");
     assert_eq!(approved["approved_copy_text"], updated["copy_text"]);
+
+    input["posts"][0]["channels"][1]["target_url"] = json!("https://example.com/new-campaign-link");
+    campaigns
+        .upsert(&fixture.manifest(&input), &fixture.root)
+        .await
+        .unwrap();
+    let detail = request(&app, "GET", DETAIL, None, None).await.json();
+    let retargeted = &detail["posts"][0]["channels"][1];
+    assert_eq!(retargeted["status"], "draft");
+    assert_eq!(retargeted["draft_version"], 3);
+    assert_eq!(
+        retargeted["target_url"],
+        "https://example.com/new-campaign-link"
+    );
+    assert_eq!(retargeted["approved_copy_text"], updated["copy_text"]);
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            &route("approve"),
+            Some(json!({"draft_version":2})),
+            Some(owner.as_str())
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(
+        post("approve", Some(json!({"draft_version":3}))).await["status"],
+        "approved"
+    );
 }
 
 #[tokio::test]

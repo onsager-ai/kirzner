@@ -405,6 +405,7 @@ function ChannelReview({ campaign, item, review, pending, error, delivery, chann
   const savingStatusId = `${statusId}-saving`
   const revisionStatusId = `${statusId}-revision`
   const saved = item.approved_copy_text ?? item.previous_copy_text
+  const campaignLink = externalHttpsUrl(item.target_url)
   const [panel, setPanel] = useState<'hold' | 'revision'>()
   const [chips, setChips] = useState<string[]>([])
   const [note, setNote] = useState('')
@@ -463,6 +464,7 @@ function ChannelReview({ campaign, item, review, pending, error, delivery, chann
         {over && <span className="badge" data-tone="warning">Over limit</span>}
       </div>
     </div>
+    {campaignLink && <p className="muted">Campaign link: <a href={campaignLink} target="_blank" rel="noopener noreferrer">{campaignLink}</a></p>}
     <p className="campaign-copy">{diff ? <CopyDiff saved={saved} copy={item.copy_text}/> : item.copy_text}</p>
     {item.tags.length > 0 && <ul className="inline campaign-tags" aria-label="Tags">
       {item.tags.map((tag, index) => <li key={index}>{tag}</li>)}
