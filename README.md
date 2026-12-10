@@ -195,6 +195,13 @@ hold markers in the notes such as `Hold: awaiting review` require
 `--allow-held`. For an inline draft, supply `--title` and `--body` in place
 of the JSON file and repeat `--image <path>` for each image in upload order.
 
+## Publish a blog article on DEV
+
+Review an exact DEV draft request offline, create the unpublished article, then
+review and approve publication separately. Each review binds the canonical blog
+URL and explicit DEV disclosure choice. See the [DEV guide](docs/dev-publishing.md)
+for the CLI commands, owner key setup and manual fallback.
+
 ## Approved campaigns
 
 Campaigns use a standalone Markdown file. Run these commands from its directory.

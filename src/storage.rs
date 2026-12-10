@@ -118,6 +118,10 @@ fn sqlite_options(url: &str, read_only: bool) -> Result<(SqliteConnectOptions, u
 }
 
 impl BusinessStore {
+    pub(crate) fn dev_draft_pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     pub fn credential_database(&self) -> crate::credentials::Database {
         crate::credentials::Database::new(self.pool.clone())
     }

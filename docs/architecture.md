@@ -82,6 +82,13 @@ recorded URL is evidence associated with a package attempt; Kirzner does not
 fetch it or claim that a remote post was verified. The local campaign CLI can
 publish approved Bluesky posts and GitHub releases. It reserves each write in
 the campaign ledger and verifies public readback before recording success.
+The DEV publisher keeps separate SQLite claims for draft creation, keyed by the
+account and canonical URL, and publication, keyed by remote draft ID. Each
+claim records its reviewed digest before the write. Creation can be reconciled
+by read only after the exact create response identified the draft. Publication
+checks the current unpublished fields, then independently reads the public
+record and verifies visibility after any rollback. See the
+[DEV CLI and evidence rules](dev-publishing.md).
 External executors still own scheduling and credentials.
 
 The optional browser pre-fill CLI runs beside this manual workflow. Browser

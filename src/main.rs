@@ -9,7 +9,7 @@ use kirzner::{
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    io::{self, IsTerminal, Read},
+    io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -52,6 +52,7 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish linkedin --credential <id> --post <post.json> \
     [--approval-hash <sha256>] [--api-version <YYYYMM>]\n  \
     kirzner credentials import-x-app [--file <secret-file>]\n  \
+    kirzner credentials import-dev-key --account-id <id> < <private-key-file>\n  \
     kirzner credentials import-browser-session --provider <juejin|zhihu|xiaohongshu|wechat_oa> \
     --account <id> [--file <storage-state.json>]\n  \
     kirzner browser prefill --platform <juejin|zhihu|xiaohongshu|wechat_oa> \
@@ -64,6 +65,15 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish x --campaign <slug> --post <post-slug> [--credential <id>] \
     [--allow-draft] [--allow-held] [--reply-to <tweet-id>] [--approval-hash <sha256>]\n  \
     kirzner publish approved-x-article <handoff.json> <trust.json> <member.json> <state-dir>\n  \
+    kirzner publish preview-dev-draft --account-id <id> --version <n> --canonical-url <url> \
+    --title <title> --markdown <path> --disclosure <none|some_ai> [--tags <csv>]\n  \
+    kirzner publish <create-dev-draft|reconcile-dev-draft> --account-id <id> --version <n> \
+    --canonical-url <url> --title <title> --markdown <path> --disclosure <none|some_ai> \
+    [--tags <csv>] --credential <id> --approval-hash <sha256>\n  \
+    kirzner publish preview-dev-publication --draft-id <id> --account-id <id> --version <n> \
+    --canonical-url <url> --title <title> --markdown <path> --disclosure <none|some_ai> [--tags <csv>]\n  \
+    kirzner publish publish-dev-draft <same review flags> --credential <id> \
+    --approval-hash <publication-sha256> --writer-policy kirzner-only\n  \
     kirzner publish bluesky --campaign <slug> --post <post-slug> [--credential <id>] \
     [--allow-draft] [--allow-held] [--approval-hash <sha256>]\n  \
     kirzner publish bluesky --reply-to <parent-at-uri> --reply-cid <parent-cid> \
@@ -630,6 +640,118 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     if let [group, command, rest @ ..] = args.as_slice()
         && group == "publish"
+        && matches!(
+            command.to_str(),
+            Some(
+                "preview-dev-draft"
+                    | "create-dev-draft"
+                    | "reconcile-dev-draft"
+                    | "preview-dev-publication"
+                    | "publish-dev-draft"
+            )
+        )
+    {
+        let public = command == "preview-dev-publication" || command == "publish-dev-draft";
+        let preview_only = command == "preview-dev-draft" || command == "preview-dev-publication";
+        let mut required = vec![
+            "--account-id",
+            "--version",
+            "--canonical-url",
+            "--title",
+            "--markdown",
+            "--disclosure",
+        ];
+        if public {
+            required.push("--draft-id");
+        }
+        if !preview_only {
+            required.extend(["--credential", "--approval-hash"]);
+            if public {
+                required.push("--writer-policy");
+            }
+        }
+        let options = flags_optional(rest, &required, &["--tags"])?;
+        let account_id = text(options["--account-id"])?
+            .parse()
+            .map_err(|_| usage())?;
+        let version = text(options["--version"])?.parse().map_err(|_| usage())?;
+        let tags = options
+            .get("--tags")
+            .map(|value| text(value).map(|csv| csv.split(',').collect::<Vec<_>>()))
+            .transpose()?
+            .unwrap_or_default();
+        let disclosure = match text(options["--disclosure"])? {
+            "none" => publish::DevDisclosure::None,
+            "some_ai" => publish::DevDisclosure::SomeAi,
+            _ => return Err(usage().into()),
+        };
+        let markdown = std::fs::read_to_string(options["--markdown"])?;
+        let review = publish::DevDraftReview::new(
+            account_id,
+            version,
+            text(options["--canonical-url"])?,
+            text(options["--title"])?,
+            &markdown,
+            &tags,
+            disclosure,
+        )?;
+        if public {
+            let draft_id = text(options["--draft-id"])?.parse().map_err(|_| usage())?;
+            let publication = publish::DevPublication::new(&review, draft_id)?;
+            if preview_only {
+                println!("{}", serde_json::to_string_pretty(&publication.preview()?)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            if text(options["--writer-policy"])? != "kirzner-only" {
+                return Err(usage().into());
+            }
+            let outcome = publication
+                .publish(
+                    &open_business_store(&data).await?,
+                    key_files.load()?,
+                    text(options["--credential"])?,
+                    text(options["--approval-hash"])?,
+                    |alert| {
+                        let _ = writeln!(io::stderr(), "DEV article {draft_id}: {alert}");
+                    },
+                )
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&outcome)?);
+            return Ok(
+                if matches!(outcome, publish::DevPublicationOutcome::Public { .. }) {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                },
+            );
+        }
+        if preview_only {
+            println!("{}", serde_json::to_string_pretty(&review.preview()?)?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        let mode = if command == "create-dev-draft" {
+            publish::DevDraftMode::Create
+        } else {
+            publish::DevDraftMode::Reconcile
+        };
+        let outcome = publish::execute_dev_draft(
+            &open_business_store(&data).await?,
+            key_files.load()?,
+            text(options["--credential"])?,
+            &review,
+            text(options["--approval-hash"])?,
+            mode,
+        )
+        .await?;
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+        return Ok(if outcome == publish::DevDraftOutcome::Unknown {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
+    }
+    if let [group, command, rest @ ..] = args.as_slice()
+        && group == "publish"
         && command == "linkedin"
     {
         linkedin_cli(&data, rest, &key_files).await?;
@@ -902,6 +1024,31 @@ async fn credentials_cli(
     };
     eprintln!("Kirzner data directory: {}", data.display());
     match args {
+        [verb, args @ ..] if verb == "import-dev-key" => {
+            let flags = flags(args, &["--account-id"])?;
+            let account_id = text(flags["--account-id"])?.parse().map_err(|_| usage())?;
+            let stdin = io::stdin();
+            if stdin.is_terminal() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Supply the DEV key via private stdin",
+                )
+                .into());
+            }
+            let mut bytes = zeroize::Zeroizing::new(Vec::new());
+            const LIMIT: u64 = 4096;
+            stdin.lock().take(LIMIT + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > LIMIT {
+                return Err(credentials::Error::Invalid.into());
+            }
+            let token = std::str::from_utf8(&bytes)
+                .map_err(|_| credentials::Error::Invalid)?
+                .trim_end_matches(['\r', '\n']);
+            let database = open_business_store(data).await?.credential_database();
+            let store = database.open(key_files.load()?).await?;
+            let credential = store.import_dev_key(account_id, token).await?;
+            println!("{}", serde_json::to_string_pretty(&credential)?);
+        }
         [verb, args @ ..] if verb == "import-browser-session" => {
             let flags = flags_optional(args, &["--provider", "--account"], &["--file"])?;
             let provider = browser_runner::platform(text(flags["--provider"])?)?;

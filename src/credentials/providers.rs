@@ -21,6 +21,9 @@ pub enum VerifiedIdentity {
     Bluesky {
         handle: String,
     },
+    Dev {
+        account: String,
+    },
     GitHub {
         login: String,
     },
@@ -46,6 +49,7 @@ impl VerifiedIdentity {
     pub(super) fn import_account(&self) -> Option<&str> {
         match self {
             Self::Bluesky { handle } => Some(handle),
+            Self::Dev { account } => Some(account),
             Self::GitHub { login } => Some(login),
             Self::LinkedInApp => Some("oauth:app"),
             Self::BrowserSession { account_id } => Some(account_id),
@@ -79,6 +83,11 @@ impl VerifiedIdentity {
                 if handle == identifier && safe(handle) =>
             {
                 Ok(handle.chars().take(MAX).collect())
+            }
+            (Self::Dev { account }, Payload::Dev { account_id, .. })
+                if *account == account_id.to_string() && safe(account) =>
+            {
+                Ok(account.clone())
             }
             (Self::GitHub { login }, Payload::GitHub { .. })
                 if safe(login) && login.chars().count() <= MAX =>
@@ -171,6 +180,12 @@ impl Verifier for LiveVerifier {
                         .verify_credential()
                         .await?,
                 },
+                Payload::Dev { account_id, token } => {
+                    crate::publish::dev::verify_owner(*account_id, token).await?;
+                    VerifiedIdentity::Dev {
+                        account: account_id.to_string(),
+                    }
+                }
                 Payload::GitHub { token } => VerifiedIdentity::GitHub {
                     login: GitHubReleases::stored(token)?.verify_credential().await?,
                 },
@@ -257,6 +272,29 @@ pub(crate) fn check_status(status: StatusCode) -> Result<()> {
 }
 
 impl Store {
+    pub(crate) async fn use_dev_draft<T>(
+        &self,
+        actor: &Actor,
+        id: &str,
+        account_id: i64,
+        target: TargetAction,
+        run: impl AsyncFnOnce(&str) -> Result<T>,
+    ) -> Result<T> {
+        let admitted = self.admit(actor, id, target, |payload| {
+            matches!(payload, Payload::Dev { account_id: bound, .. } if *bound == account_id)
+        }).await?;
+        let result = match &admitted.payload {
+            Payload::Dev { token, .. } => run(token).await,
+            _ => Err(Error::Target),
+        };
+        self.finish(
+            &admitted,
+            result.as_ref().map(|_| ()).map_err(|error| *error),
+        )
+        .await?;
+        result
+    }
+
     pub(crate) async fn publish_linkedin<T>(
         &self,
         actor: &Actor,

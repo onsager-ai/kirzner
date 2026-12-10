@@ -208,6 +208,7 @@ impl Collector {
                                 .await
                         }
                         Payload::GitHub { .. }
+                        | Payload::Dev { .. }
                         | Payload::LinkedInApp { .. }
                         | Payload::LinkedInMember { .. }
                         | Payload::XApp { .. }
