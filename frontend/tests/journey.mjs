@@ -154,6 +154,17 @@ async function seedPublishing(page) {
   await visit(page, '/', 'Publishing queue')
   const approved = await workspaceClick(pending.getByRole('button', { name: 'Approve A', exact: true }), 'decide_proposal')
   assert.equal(approved.workspace.experiments.find(item => item.id === experiment_id).decisions.at(-1).approved, true)
+  await visit(page, `/articles/${article.id}`, 'Article Radar')
+  const decision = page.getByRole('region', { name: 'Draft decisions', exact: true })
+  await decision.getByText('Manual override', { exact: true }).click()
+  await decision.getByText(/Filling the editor can persist a draft/).waitFor()
+  const csdnBundle = await api(`/api/articles/${article.id}/packages/csdn`)
+  assert.match(csdnBundle.checklist_md, /Fill only when ready to review and publish immediately/)
+  for (const [field, expected] of [['title', csdnBundle.manifest.title], ['Markdown', csdnBundle.article_md]]) {
+    await decision.getByRole('button', { name: `Copy CSDN ${field}`, exact: true }).click()
+    await decision.getByText(`CSDN ${field} copied.`, { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected)
+  }
   const byPlatform = Object.fromEntries(packages.map(entry => [entry.platform, entry]))
   for (const { draft } of variants) {
     if (draft === 'wechat_oa') {

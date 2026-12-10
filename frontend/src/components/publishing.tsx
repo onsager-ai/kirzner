@@ -127,15 +127,47 @@ function V2exCopy({ destination }: { destination: Destination }) {
   </div>
 }
 
+function CsdnCopy({ destination }: { destination: Destination }) {
+  const { item } = destination
+  const [feedback, setFeedback] = useState('')
+  const browserPackage = hasBrowserPackage(destination)
+  const bundle = useQuery({
+    ...bundleQuery(item.article_id ?? '', 'csdn', item.attempt_id, item.package_digest),
+    enabled: Boolean(browserPackage),
+  })
+  async function copy(field: 'title' | 'Markdown') {
+    if (!bundle.data) return
+    try {
+      await navigator.clipboard.writeText(field === 'title' ? bundle.data.manifest.title : bundle.data.article_md)
+      setFeedback(`CSDN ${field} copied.`)
+    } catch {
+      setFeedback('Clipboard unavailable. Copy from the package manually.')
+    }
+  }
+  return <div>
+    <h4>CSDN</h4>
+    <p>Filling the editor can persist a draft. Fill only when ready to review and publish immediately. Use Copy and paste manually while automatic fill is unavailable.</p>
+    {(!browserPackage || bundle.isError) && <p className="muted">Use the exported package’s title and <code>article.md</code>.</p>}
+    <div className="inline">
+      <Button type="button" variant="outline" disabled={!bundle.data} onClick={() => void copy('title')}>Copy CSDN title</Button>
+      <Button type="button" variant="outline" disabled={!bundle.data} onClick={() => void copy('Markdown')}>Copy CSDN Markdown</Button>
+      <a href="https://editor.csdn.net/md/" target="_blank" rel="noopener noreferrer">Open CSDN editor</a>
+    </div>
+    {feedback && <p role="status">{feedback}</p>}
+  </div>
+}
+
 export function ManualOverride({ destinations, preferred }: { destinations: Destination[]; preferred?: string }) {
   const [open, setOpen] = useState(false)
   const available = destinations.filter(canRecordPublication)
   const v2ex = destinations.find(destination => destination.current && destination.item.platform === 'v2ex')
+  const csdn = available.find(destination => destination.item.platform === 'csdn')
   if (!open && !available.length && !v2ex) return null
   return <details className="disclosure" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Manual override</summary>
     {open && <div className="drawer">
       {v2ex && <V2exCopy destination={v2ex}/>}
+      {csdn && <CsdnCopy key={csdn.item.attempt_id} destination={csdn}/>}
       <PublicationForm destinations={available} preferred={preferred ?? v2ex?.item.attempt_id}/>
     </div>}
   </details>

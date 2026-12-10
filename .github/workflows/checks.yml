@@ -53,6 +53,7 @@ jobs:
         run: |
           frontend/node_modules/.bin/playwright-core install --with-deps chromium
           CHROMIUM_PATH="$(node -p 'require("./frontend/node_modules/playwright-core").chromium.executablePath()')" node scripts/verify-browser-prefill.mjs
+          CHROMIUM_PATH="$(node -p 'require("./frontend/node_modules/playwright-core").chromium.executablePath()')" node frontend/tests/csdn-composer.mjs
       - name: Verify audience gate with synthetic browser controls
         run: node scripts/release-gate/test-live-audience.mjs
       - name: Package tested release bundle

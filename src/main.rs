@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+mod csdn_native_host;
+
 use kirzner::{
     AppState, BusinessStore, browser_runner, campaign, campaigns_track, credentials,
     http::router_with_credentials,
@@ -411,6 +414,21 @@ impl Cli<'_> {
 
 #[tokio::main]
 async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    if let [command, caller] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
+        && command == "csdn-native-host"
+    {
+        return Ok(
+            if caller == csdn_native_host::CALLER
+                && csdn_native_host::run(io::stdin().lock(), io::stdout().lock()).is_ok()
+            {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            },
+        );
+    }
+
     let (key_files, args) = KeyFiles::parse(std::env::args_os().skip(1))?;
     let data = default_data_dir(
         std::env::var_os("KIRZNER_DATA_DIR"),

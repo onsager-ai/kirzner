@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Synthetic CSDN Markdown editor</title>
+<body>
+<h1>Synthetic CSDN Markdown editor</h1>
+<label>Title <input class="article-bar__title"></label>
+<label>Markdown <textarea class="editor__markdown"></textarea></label>
+<button id="publish" type="button">Publish</button>
+<label>Upload <input id="upload" type="file"></label>
+<output id="draft-saves">0</output>
+<output id="publish-clicks">0</output>
+<output id="uploads">0</output>
+<script>
+  const params = new URLSearchParams(location.search)
+  const title = document.querySelector('.article-bar__title')
+  const body = document.querySelector('.editor__markdown')
+  const count = id => {
+    const output = document.getElementById(id)
+    output.value = Number(output.value) + 1
+  }
+
+  if (params.has('conflict')) body.value = 'Existing unsaved work'
+  if (params.has('missing')) body.remove()
+  if (params.has('duplicate')) title.after(title.cloneNode())
+  if (params.has('replace')) {
+    title.addEventListener('input', () => body.replaceWith(body.cloneNode()), { once: true })
+  }
+  if (params.has('autosave')) {
+    for (const field of [title, body]) {
+      field.addEventListener('input', () => count('draft-saves'))
+    }
+  }
+  document.querySelector('#publish').addEventListener('click', () => count('publish-clicks'))
+  document.querySelector('#upload').addEventListener('change', () => count('uploads'))
+</script>
+</body>
+</html>

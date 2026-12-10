@@ -20,6 +20,8 @@ impl PublisherAdapter for Csdn {
     fn checklist_steps(&self) -> &[&str] {
         &[
             "Use the CSDN Markdown editor to import or paste the article.",
+            "Filling the editor can persist a draft. Fill only when ready to review and publish immediately.",
+            "Copy the title and Markdown manually. Automatic fill requires trusted CSDN approval and active-account verification and is currently unavailable.",
             "Confirm category, tags, and cover in CSDN. Category and tag availability may vary.",
         ]
     }

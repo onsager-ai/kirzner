@@ -108,6 +108,10 @@ proposal after creating a package, approve the new proposal version before
 making a current recording. Otherwise, keep the package's original version
 when recording evidence for a publication already made.
 
+CSDN has manual title and Markdown Copy controls for approved article
+packages. The [desktop composer guide](docs/csdn-composer.md) covers the
+automatic fill boundary and the offline browser fixture.
+
 ### Copyable article and walkthrough
 
 Save this as `article.md`:

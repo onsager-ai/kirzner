@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "120",
+  "name": "Kirzner CSDN Composer",
+  "description": "Review and prepare a CSDN Markdown draft for manual publication.",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeafH7NgTkLcLsh55F6Pw9Jf4cEpe//BahPz24imM5SpuEXwihAR+6xJ0H7pocvCFyTaybw+qgHJ9da/FIAn9weQlujBNoNgN1QUbf+eKJ0MI9Zi2eexVdME5KxVutDae8Lmk+Rx4XB8LLXaw2O37OXrtcJ+7wBdvMWOqacZHuhbJQHob1I5CrpDt6vnb+t9aB9F0dFFI9Byg3rJtiosxlF/ljcgwxjU1rQEfme+uMpO7dIecjlnSzOgFkx1pZqtr4xr0APMECU89Q/vEpOeTdJy3CJqWWwJ0oUGVqofrq5YThPFsnoehnOYsZBqWWIQ79JKKDQqvmKzdtYbuMS3cwIDAQAB",
+  "action": {
+    "default_title": "Kirzner CSDN Composer"
+  },
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "alarms",
+    "nativeMessaging",
+    "scripting"
+  ],
+  "optional_host_permissions": [
+    "https://editor.csdn.net/*"
+  ]
+}
