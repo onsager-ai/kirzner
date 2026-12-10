@@ -638,6 +638,14 @@ async fn run(
                 "hold",
                 Some("Outside the approved campaign window".into()),
             )
+        } else if github.release_update_only()
+            && action.kind == "github"
+            && action.release_body_update.is_none()
+        {
+            blocked(
+                &action.item,
+                "GitHub release creation is unavailable with --github-update-token-file",
+            )
         } else if let Some(at) = &action.at
             && OffsetDateTime::now_utc() < parse_timestamp(at)?
         {

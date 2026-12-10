@@ -657,10 +657,11 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 if flags.is_empty()
                     || matches!(flags, [option, _] if option == "--github-update-token-file") =>
             {
-                let github = campaign::GitHubReleases::from_env()?;
                 let github = match flags {
-                    [_, path] => github.with_release_update_token_file(Path::new(path))?,
-                    _ => github,
+                    [_, path] => {
+                        campaign::GitHubReleases::for_release_update_token_file(Path::new(path))?
+                    }
+                    _ => campaign::GitHubReleases::from_env()?,
                 };
                 let results = campaign::run_campaign(
                     &std::env::current_dir()?,

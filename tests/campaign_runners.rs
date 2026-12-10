@@ -1877,6 +1877,75 @@ async fn github_release_body_update_rejects_a_legacy_token() {
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn update_token_file_mode_blocks_create_in_a_mixed_campaign() {
+    let mixed = r#"---
+schema: 1
+campaign: release
+items:
+  - id: update
+    target: github/Org/Repo
+    account: release-bot
+    steps: [publish]
+    tag: v1/rc
+    release_body_update:
+      release_id: 42
+      expected_body: Body
+      body: "\nUpdated **notes**\r\n\n"
+  - id: create
+    content: release
+    target: github/Org/Repo
+    account: release-bot
+    steps: [publish]
+    tag: v2/rc
+---
+
+## release
+
+Title: Test release
+
+Body
+"#;
+    let workspace = Workspace::approved(mixed);
+    let (mock, _) = github_mock(Github {
+        by_tag: Some(published_release()),
+        ..Github::default()
+    })
+    .await;
+    let results = mock.run_release_update(&workspace).await;
+    assert_eq!(results[0].status, "public");
+    assert_eq!(results[1].status, "blocked");
+    assert!(
+        results[1]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("creation is unavailable")
+    );
+
+    let calls = mock.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.method == Method::PATCH)
+            .count(),
+        1
+    );
+    assert!(calls.iter().all(|call| {
+        call.path != "/repos/org/repo/releases/tags/v2%2Frc" && call.method != Method::POST
+    }));
+    assert!(
+        calls
+            .iter()
+            .filter_map(Call::auth)
+            .all(|auth| auth == "Bearer mock-github-token")
+    );
+    let records = workspace.records();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|record| record.item == "update"));
+}
+
+#[cfg(unix)]
 #[test]
 fn github_release_body_update_rejects_a_shared_or_symlinked_token_file() {
     use std::os::unix::fs::{PermissionsExt, symlink};

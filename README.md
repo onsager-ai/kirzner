@@ -261,8 +261,8 @@ current body. Use `expected_body: null` if GitHub reports no body.
 
 Run `campaign plan` to see the item ID, both bodies, and the review digest
 offline. Approve that version with `campaign approve` before running it.
-Run the update inside the isolated service that delivers the credential after
-the owner approves on the phone with Face ID. Pass the delivered file explicitly.
+Run the update in the isolated service that supplies the approved credential
+file. Pass that file explicitly; the service removes it after the invocation.
 
 ```sh
 kirzner campaign run campaign.md --github-update-token-file /path/to/delivered-token
@@ -272,7 +272,9 @@ The file contains the GitHub token as text. It must be a regular file owned by
 the Unix service user, with no group or other access (for example, mode
 `0400` or `0600`). Keep the update credential out of environment variables,
 Git, and the campaign file. The runner verifies the token's GitHub account
-against the approved item before dispatch.
+against the approved item before dispatch. Selecting this file puts the whole
+invocation in update-only mode: it does not read `GITHUB_TOKEN`, and GitHub
+release creation items are blocked without provider requests or ledger writes.
 
 The runner checks the public release before sending a single body-only PATCH.
 GitHub provides no documented compare-and-swap guarantee for release updates.
@@ -282,7 +284,11 @@ final read-back can succeed without detecting that edit.
 If the live ID, tag, or body differs, check the release in GitHub before
 preparing and approving a new item. If a write is reported as unknown, rerun
 with `--github-update-token-file` to check the saved intent against the public
-release. Reconciliation uses unauthenticated read-back and sends no PATCH.
+release. Reconciliation uses unauthenticated read-back and sends no PATCH, but
+still requires the token-file option to enter update-only mode and keep the
+invocation isolated from `GITHUB_TOKEN`. The service supplies the file for the
+invocation and removes it afterward; the public read does not itself need an
+authenticated request.
 If read-back keeps differing, inspect the release in GitHub. With separate
 approval to apply the exact body in GitHub's editor, the operator can make
 that correction there and rerun to confirm it. If the exact approved body

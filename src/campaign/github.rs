@@ -84,6 +84,7 @@ pub struct GitHubReleases {
     client: Client,
     token: Option<String>,
     release_update_token: Option<Zeroizing<String>>,
+    release_update_only: bool,
 }
 
 impl Drop for GitHubReleases {
@@ -100,11 +101,16 @@ impl GitHubReleases {
                 .map_err(|_| "Could not configure GitHub HTTPS client")?,
             token,
             release_update_token: None,
+            release_update_only: false,
         })
     }
 
     pub fn from_env() -> Result<Self, String> {
         Self::new(Client::builder(), std::env::var("GITHUB_TOKEN").ok())
+    }
+
+    pub fn for_release_update_token_file(path: &Path) -> Result<Self, String> {
+        Self::new(Client::builder(), None)?.with_release_update_token_file(path)
     }
 
     /// Load a token file delivered by the owner-approved isolated service.
@@ -128,8 +134,13 @@ impl GitHubReleases {
                 return Err(invalid());
             }
             self.release_update_token = Some(Zeroizing::new(token.to_owned()));
+            self.release_update_only = true;
             Ok(self)
         }
+    }
+
+    pub(super) fn release_update_only(&self) -> bool {
+        self.release_update_only
     }
 
     pub(super) fn release_update_token(&self) -> Result<&str, String> {
