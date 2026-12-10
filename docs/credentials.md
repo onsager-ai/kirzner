@@ -664,7 +664,7 @@ This inventory reflects the current `origin/main` implementation.
 | Variables directly read by `src/` | Current use and migration |
 | --- | --- |
 | `BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD` | `src/campaign/bluesky.rs` reads the pair. Import it into the encrypted Bluesky `app_password` payload. XRPC access JWTs are obtained on demand and held in memory. |
-| `GITHUB_TOKEN` | `src/campaign/github.rs` reads the token. Import it into an encrypted GitHub `api_token` payload when configured. Public release lookup is unauthenticated. |
+| `GITHUB_TOKEN` | Legacy campaign release creation reads the token when no update token file is selected. Import it into an encrypted GitHub `api_token` payload when configured. Release body updates use the isolated service's explicit [token file](../README.md#update-existing-github-release-notes); file mode does not read this variable. Public release lookup is unauthenticated. |
 | `HTTPS_PROXY`, `https_proxy` | `src/campaign/bluesky.rs` configures transport for Bluesky requests and link cards, uppercase first. Keep a credential-free proxy URL as config. If URL userinfo is configured, require an approved encrypted proxy credential path before cutting over that installation. |
 | `KIRZNER_WECHAT_PROXY_URL` | Optional forward proxy URL for WeChat Official Account API validation. Use a credential-free URL. |
 | `KIRZNER_DATA_DIR`, `XDG_DATA_HOME`, `HOME`, `KIRZNER_PORT`, `KIRZNER_ALLOWED_ORIGINS`, `KIRZNER_FRONTEND_DIR` | `src/main.rs` reads these operational settings. |

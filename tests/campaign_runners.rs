@@ -132,6 +132,23 @@ fn release_plan() -> String {
     )
 }
 
+const UPDATED_BODY: &str = "\nUpdated **notes**\r\n\n";
+const UPDATE_RELEASE: &str = r#"---
+schema: 1
+campaign: release
+items:
+  - id: d1
+    target: github/Org/Repo
+    account: release-bot
+    steps: [publish]
+    tag: v1/rc
+    release_body_update:
+      release_id: 42
+      expected_body: Body
+      body: "\nUpdated **notes**\r\n\n"
+---
+"#;
+
 fn png() -> Vec<u8> {
     STANDARD
         .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN7kAAAAASUVORK5CYII=")
@@ -280,6 +297,29 @@ impl Mock {
 
     async fn run(&self, workspace: &Workspace) -> Vec<CampaignResult> {
         run_campaign(&workspace.0, FILE, &self.github(), &self.bluesky())
+            .await
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    async fn run_release_update(&self, workspace: &Workspace) -> Vec<CampaignResult> {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+
+        let path = workspace.0.join("release-update-token");
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        writeln!(file, "{TOKEN}").unwrap();
+        drop(file);
+        let github = GitHubReleases::new(self.builder(), Some("legacy-token".into()))
+            .unwrap()
+            .with_release_update_token_file(&path)
+            .unwrap();
+        run_campaign(&workspace.0, FILE, &github, &self.bluesky())
             .await
             .unwrap()
     }
@@ -1596,6 +1636,7 @@ struct Github {
     draft: bool,
     readback: bool,
     create_status: u16,
+    update_status: u16,
 }
 
 impl Default for Github {
@@ -1606,6 +1647,7 @@ impl Default for Github {
             draft: false,
             readback: true,
             create_status: 201,
+            update_status: 200,
         }
     }
 }
@@ -1663,6 +1705,14 @@ impl Github {
                     self.by_tag = Some(published_release());
                 }
                 response(self.create_status, json!({"id": 42}))
+            }
+            (Method::PATCH, "/repos/org/repo/releases/42") => {
+                assert_eq!(call.auth(), Some("Bearer mock-github-token"));
+                assert_eq!(call.json(), json!({"body": UPDATED_BODY}));
+                if self.readback {
+                    self.by_tag.as_mut().unwrap()["body"] = json!(UPDATED_BODY);
+                }
+                response(self.update_status, json!({"id": 42, "body": UPDATED_BODY}))
             }
             _ => panic!("Unexpected GitHub path: {}", call.path),
         }
@@ -1756,6 +1806,295 @@ async fn github_201_and_422_both_need_public_readback() {
             mock.calls()
                 .iter()
                 .filter(|call| call.method == Method::POST)
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn github_release_body_update_reviews_the_exact_payload_offline() {
+    let workspace = Workspace::new(UPDATE_RELEASE);
+    let (mock, _) = github_mock(Github::default()).await;
+    let review = campaign_plan(&workspace.0, FILE).unwrap();
+    let action = &review["actions"][0];
+    assert_eq!(action["item"], "d1");
+    assert_eq!(action["repo"], "org/repo");
+    assert_eq!(action["tag"], "v1/rc");
+    assert_eq!(
+        action["release_body_update"],
+        json!({"release_id": 42, "expected_body": "Body", "body": UPDATED_BODY})
+    );
+    assert!(workspace.records().is_empty());
+    assert_eq!(mock.run(&workspace).await[0].status, "unapproved");
+
+    let reviewed = review["digest"].as_str().unwrap();
+    for (before, after) in [
+        ("Org/Repo", "Org/Other"),
+        ("release-bot", "other-bot"),
+        ("v1/rc", "v2/rc"),
+        ("release_id: 42", "release_id: 43"),
+        ("expected_body: Body", "expected_body: null"),
+        ("Updated **notes**", "Updated notes"),
+    ] {
+        workspace.write(UPDATE_RELEASE);
+        campaign_approve(&workspace.0, FILE, reviewed).unwrap();
+        workspace.write(&workspace.text().replacen(before, after, 1));
+        assert!(campaign_approve(&workspace.0, FILE, reviewed).is_err());
+        assert_eq!(mock.run(&workspace).await[0].status, "unapproved");
+    }
+    assert!(mock.calls().is_empty());
+    assert!(workspace.records().is_empty());
+
+    for (before, after) in [
+        ("      expected_body: Body\n", ""),
+        ("release_id: 42", "release_id: 0"),
+        (
+            "expected_body: Body",
+            r#"expected_body: "\nUpdated **notes**\r\n\n""#,
+        ),
+    ] {
+        workspace.write(&UPDATE_RELEASE.replacen(before, after, 1));
+        assert!(campaign_plan(&workspace.0, FILE).is_err());
+    }
+}
+
+#[tokio::test]
+async fn github_release_body_update_rejects_a_legacy_token() {
+    let workspace = Workspace::approved(UPDATE_RELEASE);
+    let (mock, _) = github_mock(Github::default()).await;
+    let result = mock.run(&workspace).await;
+    assert_eq!(result[0].status, "blocked");
+    assert!(
+        result[0]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("--github-update-token-file")
+    );
+    assert!(mock.calls().is_empty());
+    assert!(workspace.records().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn update_token_file_mode_blocks_create_in_a_mixed_campaign() {
+    let mixed = r#"---
+schema: 1
+campaign: release
+items:
+  - id: update
+    target: github/Org/Repo
+    account: release-bot
+    steps: [publish]
+    tag: v1/rc
+    release_body_update:
+      release_id: 42
+      expected_body: Body
+      body: "\nUpdated **notes**\r\n\n"
+  - id: create
+    content: release
+    target: github/Org/Repo
+    account: release-bot
+    steps: [publish]
+    tag: v2/rc
+---
+
+## release
+
+Title: Test release
+
+Body
+"#;
+    let workspace = Workspace::approved(mixed);
+    let (mock, _) = github_mock(Github {
+        by_tag: Some(published_release()),
+        ..Github::default()
+    })
+    .await;
+    let results = mock.run_release_update(&workspace).await;
+    assert_eq!(results[0].status, "public");
+    assert_eq!(results[1].status, "blocked");
+    assert!(
+        results[1]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("creation is unavailable")
+    );
+
+    let calls = mock.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.method == Method::PATCH)
+            .count(),
+        1
+    );
+    assert!(calls.iter().all(|call| {
+        call.path != "/repos/org/repo/releases/tags/v2%2Frc" && call.method != Method::POST
+    }));
+    assert!(
+        calls
+            .iter()
+            .filter_map(Call::auth)
+            .all(|auth| auth == "Bearer mock-github-token")
+    );
+    let records = workspace.records();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|record| record.item == "update"));
+}
+
+#[cfg(unix)]
+#[test]
+fn github_release_body_update_rejects_a_shared_or_symlinked_token_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let workspace = Workspace::new(UPDATE_RELEASE);
+    let path = workspace.0.join("token");
+    fs::write(&path, TOKEN).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    let client = || GitHubReleases::new(reqwest::Client::builder(), None).unwrap();
+    assert!(client().with_release_update_token_file(&path).is_err());
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    let link = workspace.0.join("token-link");
+    symlink(path, &link).unwrap();
+    assert!(client().with_release_update_token_file(&link).is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn github_release_body_update_refuses_stale_identity_or_prior_body() {
+    for (key, value) in [
+        ("id", json!(43)),
+        ("body", json!("Another editor changed this")),
+        ("body", json!(UPDATED_BODY)),
+        ("tag_name", json!("v2/rc")),
+        ("draft", json!(true)),
+        (
+            "html_url",
+            json!("https://github.com/Org/Other/releases/tag/v1%2Frc"),
+        ),
+    ] {
+        let workspace = Workspace::approved(UPDATE_RELEASE);
+        let mut release = published_release();
+        release[key] = value;
+        let (mock, state) = github_mock(Github {
+            by_tag: Some(release),
+            ..Github::default()
+        })
+        .await;
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "blocked"
+        );
+        assert_eq!(workspace.records()[0].status, Some(RecordStatus::Rejected));
+        let checked = mock.calls().len();
+        state.lock().unwrap().by_tag = Some(published_release());
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "blocked"
+        );
+        assert_eq!(mock.calls().len(), checked);
+        assert!(mock.calls().iter().all(|call| call.method == Method::GET));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn github_release_body_update_patches_only_the_body_and_reads_it_back() {
+    // A public prerelease with no prior body, created by another account.
+    let mut release = published_release();
+    release["author"]["login"] = json!("another-author");
+    release["prerelease"] = json!(true);
+    release["assets"] = json!([{"id": 10, "name": "artifact.zip"}]);
+    release["body"] = Value::Null;
+    let workspace =
+        Workspace::approved(&UPDATE_RELEASE.replace("expected_body: Body", "expected_body: null"));
+    let (mock, state) = github_mock(Github {
+        by_tag: Some(release.clone()),
+        ..Github::default()
+    })
+    .await;
+    assert_eq!(
+        mock.run_release_update(&workspace).await[0].status,
+        "public"
+    );
+    let calls = mock.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|call| call.method.clone())
+            .collect::<Vec<_>>(),
+        [Method::GET, Method::GET, Method::PATCH, Method::GET]
+    );
+    release["body"] = json!(UPDATED_BODY);
+    assert_eq!(state.lock().unwrap().by_tag.as_ref(), Some(&release));
+    let records = workspace.records();
+    assert_eq!(records[0].status, Some(RecordStatus::Reserved));
+    assert_eq!(records[1].milestone, Milestone::Public);
+    assert_eq!(records[1].native_id.as_deref(), Some("42"));
+    assert_eq!(records[1].source.as_deref(), Some("github_public_api"));
+    assert_eq!(records[1].url.as_deref(), release["html_url"].as_str());
+    assert_eq!(mock.run(&workspace).await[0].status, "public");
+    assert_eq!(mock.calls().len(), calls.len());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn github_release_body_update_reconciles_without_resending() {
+    for update_status in [200, 503] {
+        let workspace = Workspace::approved(UPDATE_RELEASE);
+        let (mock, state) = github_mock(Github {
+            by_tag: Some(published_release()),
+            readback: false,
+            update_status,
+            ..Github::default()
+        })
+        .await;
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "unknown"
+        );
+        let record = workspace.records().pop().unwrap();
+        assert_eq!(record.status, Some(RecordStatus::Unknown));
+        assert!(
+            matches!(record.intent, Some(Intent::ReleaseBodyUpdate(intent))
+            if intent.release_body_update.body == UPDATED_BODY)
+        );
+
+        let mut release = published_release();
+        release["body"] = json!(UPDATED_BODY);
+        release["id"] = json!(43);
+        state.lock().unwrap().by_tag = Some(release.clone());
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "unknown"
+        );
+        let amended = workspace.text().replacen("id: d1", "id: d2", 1);
+        workspace.write(&amended);
+        approve(&workspace);
+        let results = mock.run_release_update(&workspace).await;
+        assert_eq!(results[0].status, "unknown");
+        assert_eq!(results[1].status, "hold");
+
+        workspace.write(&workspace.text().replacen("id: d2", "id: d1", 1));
+        release["id"] = json!(42);
+        state.lock().unwrap().by_tag = Some(release);
+        let calls = mock.calls().len();
+        let records = workspace.records().len();
+        assert_eq!(mock.run(&workspace).await[0].status, "unknown");
+        assert_eq!(mock.calls().len(), calls);
+        assert_eq!(workspace.records().len(), records);
+        assert_eq!(
+            mock.run_release_update(&workspace).await[0].status,
+            "public"
+        );
+        assert_eq!(
+            mock.calls()
+                .iter()
+                .filter(|call| call.method != Method::GET)
                 .count(),
             1
         );

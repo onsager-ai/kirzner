@@ -1,5 +1,5 @@
 use super::{
-    format::{Approval, Campaign, PlanItem, parse_timestamp, valid_hex},
+    format::{Approval, Campaign, PlanItem, ReleaseBodyUpdate, parse_timestamp, valid_hex},
     image::ApprovedImage,
 };
 use serde_json::{Value, json};
@@ -48,6 +48,8 @@ pub struct CampaignAction {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_body_update: Option<ReleaseBodyUpdate>,
     pub version: String,
     #[serde(skip)]
     pub request_key: String,
@@ -92,7 +94,7 @@ pub(super) fn repo_syntax(path: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
     })
 }
-fn valid_release_tag(tag: &str) -> bool {
+pub(super) fn valid_release_tag(tag: &str) -> bool {
     !tag.chars().any(|c| {
         c.is_whitespace()
             || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
@@ -168,6 +170,7 @@ fn action(item: &PlanItem, c: &Campaign) -> Result<Option<CampaignAction>, Strin
             commit: None,
             title: None,
             body: None,
+            release_body_update: None,
             version,
             request_key: request,
             remote_key: remote,
@@ -210,39 +213,37 @@ fn action(item: &PlanItem, c: &Campaign) -> Result<Option<CampaignAction>, Strin
         {
             return Err(format!("Invalid GitHub Release action: {}", item.id));
         }
-        let p = c
-            .payloads
-            .get(item.content.as_deref().unwrap_or(""))
-            .ok_or("Missing release payload")?;
-        let (titleline, mut body) = p.split_once('\n').ok_or("Set a Title and Markdown body")?;
-        let title = titleline
-            .strip_prefix("Title:")
-            .filter(|v| v.starts_with(' ') || v.starts_with('\t'))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or("Set a Title and Markdown body")?
-            .to_string();
-        while let Some((line, rest)) = body.split_once('\n')
-            && line.trim_matches([' ', '\t']).is_empty()
-        {
-            body = rest;
-        }
-        if body.trim().is_empty() {
-            return Err("Set a Title and Markdown body".into());
-        }
-        let version = sha(&json!([
-            item.id,
-            repo,
-            account,
-            "publish",
-            tag,
-            jopt(&item.commit),
-            title,
-            body,
-            jopt(&item.after),
-            jopt(&item.at)
-        ]))?;
-        let request = sha(&json!([version, "publish"]))?;
+        let (title, body, version, operation) = if let Some(update) = &item.release_body_update {
+            let operation = "update_release_body";
+            let version = sha(&json!([
+                item.id,
+                repo,
+                account,
+                operation,
+                tag,
+                jopt(&item.commit),
+                update,
+                jopt(&item.after),
+                jopt(&item.at)
+            ]))?;
+            (None, None, version, operation)
+        } else {
+            let (title, body) = release_payload(item, c)?;
+            let version = sha(&json!([
+                item.id,
+                repo,
+                account,
+                "publish",
+                tag,
+                jopt(&item.commit),
+                title,
+                body,
+                jopt(&item.after),
+                jopt(&item.at)
+            ]))?;
+            (Some(title), Some(body.into()), version, "publish")
+        };
+        let request = sha(&json!([version, operation]))?;
         let remote = format!("github/{repo}@{tag}");
         return Ok(Some(CampaignAction {
             kind: "github".into(),
@@ -258,14 +259,39 @@ fn action(item: &PlanItem, c: &Campaign) -> Result<Option<CampaignAction>, Strin
             repo: Some(repo),
             tag: Some(tag.into()),
             commit: item.commit.clone(),
-            title: Some(title),
-            body: Some(body.into()),
+            title,
+            body,
+            release_body_update: item.release_body_update.clone(),
             version,
             request_key: request,
             remote_key: remote,
         }));
     }
     Ok(None)
+}
+
+fn release_payload<'a>(item: &PlanItem, c: &'a Campaign) -> Result<(String, &'a str), String> {
+    let p = c
+        .payloads
+        .get(item.content.as_deref().unwrap_or(""))
+        .ok_or("Missing release payload")?;
+    let (titleline, mut body) = p.split_once('\n').ok_or("Set a Title and Markdown body")?;
+    let title = titleline
+        .strip_prefix("Title:")
+        .filter(|v| v.starts_with(' ') || v.starts_with('\t'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("Set a Title and Markdown body")?
+        .to_string();
+    while let Some((line, rest)) = body.split_once('\n')
+        && line.trim_matches([' ', '\t']).is_empty()
+    {
+        body = rest;
+    }
+    if body.trim().is_empty() {
+        return Err("Set a Title and Markdown body".into());
+    }
+    Ok((title, body))
 }
 pub fn approval_batch(
     c: &Campaign,

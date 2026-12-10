@@ -14,7 +14,8 @@ pub use bluesky::Bluesky;
 pub use format::{
     ActionRecord, Approval, AspectRatio, Asset, BlueskyImage, BlueskyIntent, BlueskyReply,
     Campaign, ExecutionEntry, ImageIdentity, Intent, Milestone, Plan, PlanItem, RecordStatus,
-    ReleaseIntent, RetiredIntent, Step, StrongRef, append_execution, parse_campaign,
+    ReleaseBodyUpdate, ReleaseBodyUpdateIntent, ReleaseIntent, RetiredIntent, Step, StrongRef,
+    append_execution, parse_campaign,
 };
 pub use github::GitHubReleases;
 pub use image::ApprovedImage;

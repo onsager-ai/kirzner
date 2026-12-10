@@ -207,7 +207,7 @@ kirzner campaign status campaign.md
 ```
 
 The runner uses `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD` for Bluesky, and
-`GITHUB_TOKEN` for GitHub releases. To use an encrypted Bluesky credential, run
+`GITHUB_TOKEN` for GitHub release creation. To use an encrypted Bluesky credential, run
 `kirzner campaign run campaign.md --use-credential-store --bluesky-credential <id>`.
 `HTTPS_PROXY` (or `https_proxy`) applies to
 Bluesky requests and link cards. GitHub requests connect directly. Check the
@@ -240,6 +240,61 @@ records absence only when the saved PDS returns HTTP 400 `RecordNotFound`.
 A later approved run checks that same record key before writing. If a crashed
 process leaves `.kirzner.lock`, confirm that no campaign command is active
 before removing the empty lock directory and running again.
+
+### Update existing GitHub release notes
+
+For a release in a public repository, use a campaign item with
+`release_body_update` and the existing release's numeric ID, tag, and exact
+current body. Use `expected_body: null` if GitHub reports no body.
+
+```yaml
+  - id: correct-release-notes
+    target: github/example/project
+    account: release-editor
+    steps: [publish]
+    tag: v1.2.3
+    release_body_update:
+      release_id: 123456
+      expected_body: "Original notes\n"
+      body: "Corrected notes\n"
+```
+
+Run `campaign plan` to see the item ID, both bodies, and the review digest
+offline. Approve that version with `campaign approve` before running it.
+Run the update in the isolated service that supplies the approved credential
+file. Pass that file explicitly; the service removes it after the invocation.
+
+```sh
+kirzner campaign run campaign.md --github-update-token-file /path/to/delivered-token
+```
+
+The file contains the GitHub token as text. It must be a regular file owned by
+the Unix service user, with no group or other access (for example, mode
+`0400` or `0600`). Keep the update credential out of environment variables,
+Git, and the campaign file. The runner verifies the token's GitHub account
+against the approved item before dispatch. Selecting this file puts the whole
+invocation in update-only mode: it does not read `GITHUB_TOKEN`, and GitHub
+release creation items are blocked without provider requests or ledger writes.
+
+The runner checks the public release before sending a single body-only PATCH.
+GitHub provides no documented compare-and-swap guarantee for release updates.
+A concurrent body edit between the GET and PATCH can be overwritten, and the
+final read-back can succeed without detecting that edit.
+
+If the live ID, tag, or body differs, check the release in GitHub before
+preparing and approving a new item. If a write is reported as unknown, rerun
+with `--github-update-token-file` to check the saved intent against the public
+release. Reconciliation uses unauthenticated read-back and sends no PATCH, but
+still requires the token-file option to enter update-only mode and keep the
+invocation isolated from `GITHUB_TOKEN`. The service supplies the file for the
+invocation and removes it afterward; the public read does not itself need an
+authenticated request.
+If read-back keeps differing, inspect the release in GitHub. With separate
+approval to apply the exact body in GitHub's editor, the operator can make
+that correction there and rerun to confirm it. If the exact approved body
+cannot be confirmed on the same release, the campaign retains the unknown
+record and holds replacement items for that release. The campaign CLI has
+no absence or operator override for a GitHub release body update.
 
 ## Campaign tracking and phone handoffs
 

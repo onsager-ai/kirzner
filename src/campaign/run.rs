@@ -2,8 +2,8 @@
 // Licensed under the BSD-3-Clause License; see THIRD_PARTY_NOTICES.md.
 use super::{
     ActionRecord, Bluesky, BlueskyIntent, BlueskyReply, CampaignAction, CampaignStore,
-    ExecutionEntry, GitHubReleases, Intent, Milestone, RecordStatus, ReleaseIntent, Step,
-    StrongRef, approval_batch, approved, bluesky,
+    ExecutionEntry, GitHubReleases, Intent, Milestone, RecordStatus, ReleaseBodyUpdateIntent,
+    ReleaseIntent, Step, StrongRef, approval_batch, approved, bluesky,
     format::{ABSENCE_SOURCE, parse_timestamp},
     github, in_window, timestamp,
 };
@@ -318,6 +318,48 @@ async fn execute_release(
     record_release(store, record, github.lookup(&intent).await)
 }
 
+async fn execute_release_update(
+    store: &mut CampaignStore,
+    github: &GitHubReleases,
+    action: &CampaignAction,
+) -> Result<CampaignResult, String> {
+    let token = match github.release_update_token() {
+        Ok(token) => token,
+        Err(reason) => return Ok(blocked(&action.item, reason)),
+    };
+    let intent = ReleaseBodyUpdateIntent {
+        repo: action.repo.clone().expect("GitHub action has a repository"),
+        account: action
+            .account
+            .clone()
+            .expect("GitHub action has an account"),
+        tag: action.tag.clone().expect("GitHub action has a tag"),
+        commit: action.commit.clone(),
+        release_body_update: action
+            .release_body_update
+            .clone()
+            .expect("GitHub action is a release body update"),
+    };
+    let mut record = reservation(action, Intent::ReleaseBodyUpdate(intent.clone()));
+    match github.verify_update_target(&intent, token).await {
+        Ok(true) => {}
+        Ok(false) => {
+            let reason = "The release no longer matches the reviewed ID, tag, or prior body. Review it in GitHub before preparing another update.";
+            record.intent = None;
+            record.status = Some(RecordStatus::Rejected);
+            record.reason = Some(reason.into());
+            append(store, record)?;
+            return Ok(blocked(&action.item, reason));
+        }
+        Err(reason) => return Ok(blocked(&action.item, reason)),
+    }
+    if let Some(result) = reserve(store, &mut record)? {
+        return Ok(result);
+    }
+    github.update_body(&intent, token).await;
+    record_release(store, record, github.lookup_updated_body(&intent).await)
+}
+
 fn preflight_bluesky(
     store: &mut CampaignStore,
     record: &ActionRecord,
@@ -540,6 +582,13 @@ async fn run(
             }
             Some(Intent::Retired(_)) => CampaignResult::new(&record.item, "unknown", Some("A retired adapter left an unresolved write. Verify it before publishing an amended plan.".into())),
             Some(Intent::Release(intent)) => record_release(&mut store, record, github.lookup(&intent).await)?,
+            Some(Intent::ReleaseBodyUpdate(intent)) => match github.release_update_token() {
+                Ok(_) => {
+                    let lookup = github.lookup_updated_body(&intent).await;
+                    record_release(&mut store, record, lookup)?
+                }
+                Err(reason) => CampaignResult::new(&record.item, "unknown", Some(reason)),
+            },
             None => record_release(&mut store, record, github::Lookup::Absent)?,
         };
         results.push(result);
@@ -589,6 +638,14 @@ async fn run(
                 "hold",
                 Some("Outside the approved campaign window".into()),
             )
+        } else if github.release_update_only()
+            && action.kind == "github"
+            && action.release_body_update.is_none()
+        {
+            blocked(
+                &action.item,
+                "GitHub release creation is unavailable with --github-update-token-file",
+            )
         } else if let Some(at) = &action.at
             && OffsetDateTime::now_utc() < parse_timestamp(at)?
         {
@@ -610,7 +667,9 @@ async fn run(
                                 && key.strip_prefix("postiz/") == Some(action.remote_key.as_str()))
                     })
             });
-            if action.kind == "github" {
+            if action.release_body_update.is_some() {
+                execute_release_update(&mut store, github, action).await?
+            } else if action.kind == "github" {
                 if let Some(credentials) = &credentials {
                     let mut execution = None;
                     let result = credentials
