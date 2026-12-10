@@ -82,7 +82,7 @@ impl Database {
         let mut tx = self.write().await?;
         let state = key_state(&mut tx).await?;
         if let Some(id) = state {
-            keys.select(&id).map_err(|_| Error::KeyMismatch)?;
+            keys.select(&id)?;
         } else {
             sqlx::query("INSERT INTO credential_key_state VALUES (1, ?, ?)")
                 .bind(PRODUCT)

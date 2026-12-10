@@ -116,6 +116,8 @@ fn cli_loads_systemd_credentials_and_fails_closed_without_a_key() {
     assert!(!missing.status.success());
     let missing_error = String::from_utf8_lossy(&missing.stderr);
     assert!(missing_error.contains("source is unavailable or unusable"));
+    assert!(!missing_error.contains("KeySource"));
+    assert!(!missing_error.contains("Error:"));
     assert!(!missing_error.contains(scratch.0.to_str().unwrap()));
 
     let current = credentials.join("kirzner-master-key");
@@ -123,9 +125,11 @@ fn cli_loads_systemd_credentials_and_fails_closed_without_a_key() {
     command.env("CREDENTIALS_DIRECTORY", &credentials);
     let malformed = command.output().unwrap();
     assert!(!malformed.status.success());
-    assert!(
-        String::from_utf8_lossy(&malformed.stderr).contains("source is unavailable or unusable")
-    );
+    let malformed_error = String::from_utf8_lossy(&malformed.stderr);
+    assert!(malformed_error.contains("source is unavailable or unusable"));
+    assert!(!malformed_error.contains("KeySource"));
+    assert!(!malformed_error.contains("not-a-key"));
+    assert!(!malformed_error.contains(current.to_str().unwrap()));
 
     write_key(&current, OLD);
     let configured = command.output().unwrap();
@@ -143,9 +147,21 @@ fn cli_loads_systemd_credentials_and_fails_closed_without_a_key() {
     std::fs::remove_file(previous).unwrap();
     let mismatch = command.output().unwrap();
     assert!(!mismatch.status.success());
-    assert!(
-        String::from_utf8_lossy(&mismatch.stderr).contains("does not match the selected workspace")
-    );
+    let mismatch_error = String::from_utf8_lossy(&mismatch.stderr);
+    assert!(mismatch_error.contains("does not match the selected workspace"));
+    assert!(!mismatch_error.contains("KeyMismatch"));
+    assert!(!mismatch_error.contains(NEW));
+    assert!(!mismatch_error.contains(current.to_str().unwrap()));
+
+    let database_file = scratch.0.join("not-a-directory");
+    std::fs::write(&database_file, "synthetic").unwrap();
+    command.env("KIRZNER_DATA_DIR", &database_file);
+    let database_error = command.output().unwrap();
+    assert!(!database_error.status.success());
+    let database_error = String::from_utf8_lossy(&database_error.stderr);
+    assert!(database_error.contains("Credential database operation failed"));
+    assert!(!database_error.contains("KeyMismatch"));
+    assert!(!database_error.contains(database_file.to_str().unwrap()));
 }
 
 #[tokio::test]

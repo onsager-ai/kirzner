@@ -575,8 +575,14 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     if let [group, rest @ ..] = args.as_slice()
         && group == "credentials"
     {
-        credentials_cli(&data, rest, &key_files).await?;
-        return Ok(ExitCode::SUCCESS);
+        return Ok(match credentials_cli(&data, rest, &key_files).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) if rest == [OsString::from("list")] => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+            Err(error) => return Err(error),
+        });
     }
     if let [group, noun, verb, rest @ ..] = args.as_slice()
         && group == "workspace"
@@ -891,6 +897,9 @@ async fn credentials_cli(
         providers::LiveVerifier,
     };
     match args {
+        [verb] if verb == "list" => {
+            credentials_list(data, key_files).await?;
+        }
         [verb, args @ ..] if verb == "import-browser-session" => {
             let flags = flags_optional(args, &["--provider", "--account"], &["--file"])?;
             let provider = browser_runner::platform(text(flags["--provider"])?)?;
@@ -977,7 +986,7 @@ async fn credentials_cli(
             let token = database.issue_token(scope, actor, &capabilities).await?;
             println!("{}", token.as_str());
         }
-        [verb] if verb == "import-env" || verb == "rotate-kek" || verb == "list" => {
+        [verb] if verb == "import-env" || verb == "rotate-kek" => {
             let keys = key_files.load()?;
             let database = open_business_store(data).await?.credential_database();
             let store = database.open(keys).await?;
@@ -989,12 +998,55 @@ async fn credentials_cli(
                     "{}",
                     serde_json::to_string_pretty(&store.import_env(&LiveVerifier).await?)?
                 );
-            } else {
-                println!("{}", serde_json::to_string_pretty(&store.list().await?)?);
             }
         }
         _ => return Err(usage().into()),
     }
+    Ok(())
+}
+
+#[derive(Debug)]
+enum CredentialListError {
+    KeySource,
+    KeyMismatch,
+    Database,
+    Storage,
+}
+
+impl std::fmt::Display for CredentialListError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::KeySource => "Credential master key source is unavailable or unusable",
+            Self::KeyMismatch => "Credential master key does not match the selected workspace",
+            Self::Database => "Credential database operation failed",
+            Self::Storage => "Credential storage operation failed",
+        })
+    }
+}
+
+impl std::error::Error for CredentialListError {}
+
+async fn credentials_list(data: &Path, key_files: &KeyFiles) -> Result<(), CredentialListError> {
+    let keys = key_files
+        .load()
+        .map_err(|_| CredentialListError::KeySource)?;
+    let business = open_business_store(data)
+        .await
+        .map_err(|_| CredentialListError::Database)?;
+    let database = business.credential_database();
+    let store = database.open(keys).await.map_err(|error| match error {
+        credentials::Error::Key => CredentialListError::KeyMismatch,
+        credentials::Error::Database => CredentialListError::Database,
+        _ => CredentialListError::Storage,
+    })?;
+    let entries = store.list().await.map_err(|error| match error {
+        credentials::Error::Database => CredentialListError::Database,
+        _ => CredentialListError::Storage,
+    })?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&entries).map_err(|_| CredentialListError::Storage)?
+    );
     Ok(())
 }
 
