@@ -144,7 +144,7 @@ behavior. See [validation](validation.md).
 | PLAT-13 | Developer Toutiao (`devtoutiao`) | Classic `backend/src/spiders/devtoutiao.ts`. | dropped | Classic browser/cookie automation is unmaintained. Use Generic for manual publishing. |
 | PLAT-14 | 51CTO (`51cto`) | Classic `backend/src/spiders/51cto.ts`. | dropped | Classic browser/cookie automation is unmaintained. Use Generic for manual publishing. |
 | PLAT-15 | Medium | v2 `src/lib/spec-discovery-examples.ts`. | dropped | Discovery example without a catalog adapter. Use Generic for manual publishing. |
-| PLAT-16 | DEV.to | v2 `src/lib/spec-discovery-examples.ts`. | dropped | Discovery example without a catalog adapter. Use Generic for manual publishing. |
+| PLAT-16 | DEV.to | v2 `src/lib/spec-discovery-examples.ts`. | partial | [Offline draft request preview](dev-publishing.md). Live draft creation and publishing are gated on DEV draft read-back. |
 | PLAT-17 | Hashnode | v2 `src/lib/spec-discovery-examples.ts`. | dropped | Discovery example without a catalog adapter. Use Generic for manual publishing. |
 | PLAT-18 | WeChat Channels (`wechat_channels`) | `next:README.md` (视频号 roadmap); distinct from Classic `wechat`. | done | [Video-only draft contract and checklist](supervised-publishing.md#phase-2-wechat-channels-video-only). Live persistence remains unverified. |
 | PLAT-19 | Generic manual Markdown bundle | Kirzner replacement for ad-hoc destinations outside Classic and v2 catalogs. | done | `generic` in the Rust [platform registry](../src/publish/platforms/mod.rs) and [bundle builder](../src/publish/bundle.rs). The owner can prioritize new supervised adapters separately. |

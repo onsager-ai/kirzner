@@ -195,6 +195,13 @@ hold markers in the notes such as `Hold: awaiting review` require
 `--allow-held`. For an inline draft, supply `--title` and `--body` in place
 of the JSON file and repeat `--image <path>` for each image in upload order.
 
+## Preview an unpublished DEV article request
+
+`kirzner publish preview-dev-draft` prepares an offline review of one English
+Markdown article, its canonical blog URL, and DEV's native AI-assisted setting.
+See the [DEV guide](docs/dev-publishing.md) for the command and the API evidence
+needed before enabling draft creation and publishing.
+
 ## Approved campaigns
 
 Campaigns use a standalone Markdown file. Run these commands from its directory.

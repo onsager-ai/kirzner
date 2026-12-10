@@ -43,6 +43,96 @@ fn source(dir: &Path, article: &str) -> PathBuf {
 }
 
 #[test]
+fn dev_draft_preview_preserves_exact_inputs_and_never_opens_the_store() {
+    let dir = TestDirectory::new();
+    let body = "# Synthetic DEV article\r\n\r\nExact Markdown bytes.\r\n";
+    let markdown = source(&dir.0, body);
+    let data = dir.0.join("unused-data");
+    let canonical = "https://marvinzhang.dev/blog/synthetic-dev-article";
+    let args = [
+        "publish",
+        "preview-dev-draft",
+        "--account-id",
+        "12345",
+        "--version",
+        "7",
+        "--canonical-url",
+        canonical,
+        "--title",
+        "A synthetic article",
+        "--markdown",
+        markdown.to_str().unwrap(),
+        "--tags",
+        "rust,opensource,cli,devtools",
+    ];
+    let run = |args: &[&str]| {
+        Process::new(env!("CARGO_BIN_EXE_kirzner"))
+            .env("KIRZNER_DATA_DIR", &data)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let preview = |args: &[&str]| -> Value {
+        let output = run(args);
+        assert!(output.status.success(), "{:?}", output);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let original = preview(&args);
+    assert_eq!(original["status"], "offline_preview");
+    assert_eq!(
+        original["review"],
+        serde_json::json!({
+            "destination": "https://dev.to/api/articles",
+            "method": "POST",
+            "account_id": 12345,
+            "version": 7,
+            "payload": {"article": {
+                "title": "A synthetic article",
+                "body_markdown": body,
+                "canonical_url": canonical,
+                "tags": ["rust", "opensource", "cli", "devtools"],
+                "published": false,
+                "ai_disclosure_level": "some_ai"
+            }}
+        })
+    );
+    assert_eq!(preview(&args), original);
+
+    for (index, replacement) in [
+        (3, "12346"),
+        (5, "8"),
+        (7, "https://marvinzhang.dev/blog/a-different-article"),
+        (13, "rust"),
+    ] {
+        let mut changed = args;
+        changed[index] = replacement;
+        assert_ne!(
+            preview(&changed)["review_sha256"],
+            original["review_sha256"]
+        );
+    }
+    fs::write(&markdown, body.replace("\r\n", "\n")).unwrap();
+    assert_ne!(preview(&args)["review_sha256"], original["review_sha256"]);
+
+    for (index, replacement) in [
+        (3, "0"),
+        (5, "0"),
+        (7, "https://marvinzhang.dev.example.org/blog/synthetic"),
+        (13, "rust,opensource,cli,devtools,api"),
+    ] {
+        let mut rejected = args;
+        rejected[index] = replacement;
+        assert!(!run(&rejected).status.success());
+    }
+    let mut public = args.to_vec();
+    public.extend(["--published", "true"]);
+    assert!(!run(&public).status.success());
+    fs::write(&markdown, "---\npublished: true\n---\nBody\n").unwrap();
+    assert!(!run(&args).status.success());
+    assert!(!data.exists());
+}
+
+#[test]
 fn imports_frontmatter_and_requires_a_title() {
     let dir = TestDirectory::new();
     for (input, tags) in [

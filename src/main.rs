@@ -64,6 +64,8 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish x --campaign <slug> --post <post-slug> [--credential <id>] \
     [--allow-draft] [--allow-held] [--reply-to <tweet-id>] [--approval-hash <sha256>]\n  \
     kirzner publish approved-x-article <handoff.json> <trust.json> <member.json> <state-dir>\n  \
+    kirzner publish preview-dev-draft --account-id <id> --version <n> --canonical-url <url> \
+    --title <title> --markdown <path> [--tags <csv>]\n  \
     kirzner publish bluesky --campaign <slug> --post <post-slug> [--credential <id>] \
     [--allow-draft] [--allow-held] [--approval-hash <sha256>]\n  \
     kirzner publish bluesky --reply-to <parent-at-uri> --reply-cid <parent-cid> \
@@ -626,6 +628,41 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             store.commit_workspace(expected, &workspace).await?;
         }
         println!("{}", serde_json::to_string_pretty(&workspace.settings)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let [group, command, rest @ ..] = args.as_slice()
+        && group == "publish"
+        && command == "preview-dev-draft"
+    {
+        let options = flags_optional(
+            rest,
+            &[
+                "--account-id",
+                "--version",
+                "--canonical-url",
+                "--title",
+                "--markdown",
+            ],
+            &["--tags"],
+        )?;
+        let account_id = text(options["--account-id"])?
+            .parse()
+            .map_err(|_| usage())?;
+        let version = text(options["--version"])?.parse().map_err(|_| usage())?;
+        let tags = options
+            .get("--tags")
+            .map(|value| text(value).map(|csv| csv.split(',').collect::<Vec<_>>()))
+            .transpose()?
+            .unwrap_or_default();
+        let preview = publish::preview_dev_draft(
+            account_id,
+            version,
+            text(options["--canonical-url"])?,
+            text(options["--title"])?,
+            &std::fs::read_to_string(options["--markdown"])?,
+            &tags,
+        )?;
+        println!("{}", serde_json::to_string_pretty(&preview)?);
         return Ok(ExitCode::SUCCESS);
     }
     if let [group, command, rest @ ..] = args.as_slice()
