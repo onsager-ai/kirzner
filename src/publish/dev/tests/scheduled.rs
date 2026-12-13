@@ -179,21 +179,20 @@ async fn expiry_after_each_committed_claim_releases_only_the_unsent_write() {
 
         // Record that the write claim existed before cleanup. All DEV requests
         // in this test use the synthetic transport.
-        let table = if expire_before_publish {
-            "dev_publication_claims"
-        } else {
-            "dev_draft_claims"
-        };
-        sqlx::raw_sql(&format!(
+        let trace_sql = if expire_before_publish {
             "CREATE TABLE claim_trace (event TEXT);
-             CREATE TRIGGER claimed AFTER INSERT ON {table}
+             CREATE TRIGGER claimed AFTER INSERT ON dev_publication_claims
                BEGIN INSERT INTO claim_trace VALUES ('inserted'); END;
-             CREATE TRIGGER released AFTER DELETE ON {table}
+             CREATE TRIGGER released AFTER DELETE ON dev_publication_claims
                BEGIN INSERT INTO claim_trace VALUES ('deleted'); END;"
-        ))
-        .execute(pool)
-        .await
-        .unwrap();
+        } else {
+            "CREATE TABLE claim_trace (event TEXT);
+             CREATE TRIGGER claimed AFTER INSERT ON dev_draft_claims
+               BEGIN INSERT INTO claim_trace VALUES ('inserted'); END;
+             CREATE TRIGGER released AFTER DELETE ON dev_draft_claims
+               BEGIN INSERT INTO claim_trace VALUES ('deleted'); END;"
+        };
+        sqlx::raw_sql(trace_sql).execute(pool).await.unwrap();
         let mut expected = vec![owner()];
         if expire_before_publish {
             expected.extend([
