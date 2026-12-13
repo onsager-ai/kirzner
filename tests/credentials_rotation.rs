@@ -112,12 +112,24 @@ fn cli_loads_systemd_credentials_and_fails_closed_without_a_key() {
         .args(["credentials", "list"])
         .env("KIRZNER_DATA_DIR", &scratch.0)
         .env_remove("CREDENTIALS_DIRECTORY");
-    let missing = command.output().unwrap();
-    assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("Key"));
+    let check_error = |command: &mut Command, expected: &str| {
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+        for private in [scratch.0.to_str().unwrap(), "synthetic-malformed-key", NEW] {
+            assert!(!stderr.contains(private), "{stderr}");
+        }
+    };
+    check_error(&mut command, "Check LoadCredential=");
 
     command.env("CREDENTIALS_DIRECTORY", &credentials);
     let current = credentials.join("kirzner-master-key");
+    check_error(&mut command, "Check LoadCredential=");
+    write_key(&current, "synthetic-malformed-key");
+    check_error(&mut command, "Check LoadCredential=");
     write_key(&current, OLD);
     let configured = command.output().unwrap();
     assert!(
@@ -126,13 +138,28 @@ fn cli_loads_systemd_credentials_and_fails_closed_without_a_key() {
         String::from_utf8_lossy(&configured.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&configured.stdout).trim(), "[]");
+    assert!(configured.stderr.is_empty());
 
     let previous = credentials.join("kirzner-master-key-previous");
     write_key(&previous, OLD);
     write_key(&current, NEW);
     assert!(command.output().unwrap().status.success());
     std::fs::remove_file(previous).unwrap();
-    assert!(!command.output().unwrap().status.success());
+    check_error(&mut command, "do not match the workspace's active key");
+
+    command
+        .arg("--master-key-file")
+        .arg(credentials.join("missing-explicit-key"));
+    check_error(&mut command, "Check --master-key-file");
+
+    let not_a_directory = scratch.0.join("not-a-directory");
+    std::fs::write(&not_a_directory, "synthetic").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kirzner"));
+    command
+        .args(["credentials", "list", "--master-key-file"])
+        .arg(&current)
+        .env("KIRZNER_DATA_DIR", not_a_directory);
+    check_error(&mut command, "Could not access the credential database");
 }
 
 #[tokio::test]
@@ -283,6 +310,9 @@ async fn cli_rotation_retires_old_kek_and_is_idempotent() {
         database.open(keys(OLD, None)).await,
         Err(Error::Key)
     ));
+    // This store opened successfully before rotation and has only the old key.
+    assert!(matches!(old_store.list().await, Err(Error::Key)));
+    assert_eq!(fresh.list().await.unwrap().len(), 3);
 
     let rotations = fresh
         .audit(AuditFilter {
