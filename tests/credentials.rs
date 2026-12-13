@@ -131,36 +131,39 @@ async fn monitoring_validates_master_key_before_migrating_workspace() {
     let missing_key = key_files.0.join("missing-master-key");
     let key = key_files.0.join("master-key");
     let fresh_workspace = key_files.0.join("fresh-workspace");
-    let collect = |data: &std::path::Path, key_file: &std::path::Path, expected_error: &str| {
-        let output = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+    let collect = |data: &std::path::Path, key_file: &std::path::Path, platform: &str| {
+        Command::new(env!("CARGO_BIN_EXE_kirzner"))
             .args([
                 "monitoring",
                 "collect",
                 "--platform",
-                "all",
+                platform,
                 "--master-key-file",
             ])
             .arg(key_file)
             .env_clear()
             .env("KIRZNER_DATA_DIR", data)
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    let expect_collect_error = |data: &std::path::Path, key_file: &std::path::Path, error: &str| {
+        let output = collect(data, key_file, "all");
         assert!(!output.status.success());
         assert_eq!(
             String::from_utf8_lossy(&output.stderr).trim(),
-            expected_error,
+            error,
             "key file: {}",
             key_file.display()
         );
         assert!(output.stdout.is_empty());
     };
 
-    collect(&fresh_workspace, &missing_key, "Error: Key");
+    expect_collect_error(&fresh_workspace, &missing_key, "Error: Key");
     assert!(!fresh_workspace.exists());
 
     let database = scratch.0.join("kirzner.sqlite3");
     let options: sqlx::sqlite::SqliteConnectOptions = scratch.url().parse().unwrap();
-    let pool = SqlitePool::connect_with(options.clone().create_if_missing(true))
+    let pool = SqlitePool::connect_with(options.create_if_missing(true))
         .await
         .unwrap();
     let current = sqlx::migrate!("./migrations/sqlite");
@@ -198,7 +201,7 @@ async fn monitoring_validates_master_key_before_migrating_workspace() {
     assert_eq!(workspace_files(), ["kirzner.sqlite3"]);
 
     for key_file in [&missing_key, &key] {
-        collect(&scratch.0, key_file, "Error: Key");
+        expect_collect_error(&scratch.0, key_file, "Error: Key");
         assert!(
             std::fs::read(&database).unwrap() == before,
             "database changed after rejecting {}",
@@ -207,29 +210,57 @@ async fn monitoring_validates_master_key_before_migrating_workspace() {
         assert_eq!(workspace_files(), ["kirzner.sqlite3"]);
     }
 
-    // The fixture has no provider credentials, so collection reaches NotFound without requests.
+    let success_workspace = Scratch::new();
+    std::fs::copy(&database, success_workspace.0.join("kirzner.sqlite3")).unwrap();
     std::fs::write(&key, OLD).unwrap();
-    collect(&scratch.0, &key, "Error: NotFound");
 
-    let pool = SqlitePool::connect_with(options.read_only(true))
-        .await
+    // With no credentials, `all` returns NotFound and `x` returns zero counts without requests.
+    expect_collect_error(&scratch.0, &key, "Error: NotFound");
+    let output = collect(&success_workspace.0, &key, "x");
+    assert!(
+        output.status.success(),
+        "X collection exited with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let collected_at = result["collected_at"].as_str().unwrap();
+    time::OffsetDateTime::parse(collected_at, &time::format_description::well_known::Rfc3339)
         .unwrap();
-    let applied: Vec<(i64, bool)> = sqlx::query_as(migration_history)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+    assert_eq!(
+        result,
+        json!({
+            "collected_at": collected_at,
+            "accounts": 0,
+            "posts": 0,
+            "page_views": 0,
+            "attention": 0,
+        })
+    );
+
     let expected: Vec<_> = current
         .iter()
         .map(|migration| (migration.version, true))
         .collect();
     assert!(expected.last().is_some_and(|(version, _)| *version > 8));
-    assert_eq!(applied, expected);
-    let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert_eq!(integrity, ["ok"]);
-    pool.close().await;
+    for workspace in [&scratch, &success_workspace] {
+        let options: sqlx::sqlite::SqliteConnectOptions = workspace.url().parse().unwrap();
+        let pool = SqlitePool::connect_with(options.read_only(true))
+            .await
+            .unwrap();
+        let applied: Vec<(i64, bool)> = sqlx::query_as(migration_history)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(applied, expected, "{}", workspace.0.display());
+        let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(integrity, ["ok"], "{}", workspace.0.display());
+        pool.close().await;
+    }
 }
 
 #[tokio::test]
