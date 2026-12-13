@@ -125,6 +125,59 @@ impl Drop for Scratch {
 }
 
 #[tokio::test]
+async fn monitoring_with_missing_master_key_leaves_workspace_untouched() {
+    let scratch = Scratch::new();
+    let missing_key = scratch.0.join("missing-master-key");
+    let fresh_workspace = scratch.0.join("fresh-workspace");
+    let collect = |data: &std::path::Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_kirzner"))
+            .args([
+                "monitoring",
+                "collect",
+                "--platform",
+                "all",
+                "--master-key-file",
+            ])
+            .arg(&missing_key)
+            .env("KIRZNER_DATA_DIR", data)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), "Error: Key");
+        assert!(output.stdout.is_empty());
+    };
+
+    collect(&fresh_workspace);
+    assert!(!fresh_workspace.exists());
+
+    let database = scratch.0.join("kirzner.sqlite3");
+    let options: sqlx::sqlite::SqliteConnectOptions = scratch.url().parse().unwrap();
+    let pool = SqlitePool::connect_with(options.create_if_missing(true))
+        .await
+        .unwrap();
+    let current = sqlx::migrate!("./migrations/sqlite");
+    let previous = sqlx::migrate::Migrator::with_migrations(
+        current
+            .iter()
+            .filter(|migration| migration.version <= 4)
+            .cloned()
+            .collect(),
+    );
+    previous.run(&pool).await.unwrap();
+    pool.close().await;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&database, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let before = std::fs::read(&database).unwrap();
+
+    collect(&scratch.0);
+    assert!(std::fs::read(&database).unwrap() == before);
+    assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), 1);
+}
+
+#[tokio::test]
 async fn credential_lifecycle_audits_admission_and_revoke() {
     let (_db, store) = fixture().await;
     let actor = Actor::owner("owner-1").unwrap();
