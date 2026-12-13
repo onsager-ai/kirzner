@@ -197,9 +197,10 @@ of the JSON file and repeat `--image <path>` for each image in upload order.
 
 ## Publish a blog article on DEV
 
-Review an exact DEV draft request offline, create the unpublished article, then
-review and approve publication separately. Each review binds the canonical blog
-URL and explicit DEV disclosure choice. See the [DEV guide](docs/dev-publishing.md)
+Review the exact DEV delivery offline and approve it once. At the approved UTC
+time, Kirzner creates an unpublished draft and publishes the same version by
+its verified DEV ID. The approval binds the destination, account, payload,
+disclosure and dispatch window. See the [DEV guide](docs/dev-publishing.md)
 for the CLI commands, owner key setup and manual fallback.
 
 ## Approved campaigns

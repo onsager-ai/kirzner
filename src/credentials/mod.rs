@@ -97,8 +97,14 @@ pub enum Error {
     ApprovalMismatch,
     #[error("LinkedIn publication outcome is unknown. Check LinkedIn before trying again")]
     PublishUnknown,
-    #[error("DEV draft outcome is unknown")]
+    #[error(
+        "DEV draft outcome is unknown. Check the approved article in DEV before taking further action"
+    )]
     DevDraftUnknown,
+    #[error("DEV dispatch time has not arrived")]
+    DevDispatchEarly,
+    #[error("DEV dispatch window has expired")]
+    DevDispatchExpired,
     #[error(
         "Another approved version already claimed this account and canonical URL. Check DEV and use the original review to reconcile."
     )]
@@ -143,6 +149,8 @@ impl Error {
             Self::ApprovalMismatch => "approval_mismatch",
             Self::PublishUnknown | Self::XPublishUnknown => "publish_unknown",
             Self::DevDraftUnknown => "dev_draft_unknown",
+            Self::DevDispatchEarly => "dev_dispatch_early",
+            Self::DevDispatchExpired => "dev_dispatch_expired",
             Self::DevDraftHeld => "dev_draft_held",
             Self::XApprovalMismatch => "approval_mismatch",
             Self::XIncompleteLookup => "x_incomplete_lookup",
@@ -260,6 +268,7 @@ pub enum TargetAction {
     DevDraftCreate,
     DevDraftRead,
     DevPublish,
+    DevDeliver,
     MonitoringFetch,
     LinkedInOAuth,
     LinkedInVerify,
@@ -278,6 +287,7 @@ impl TargetAction {
             Self::DevDraftCreate => "dev.draft.create",
             Self::DevDraftRead => "dev.draft.read",
             Self::DevPublish => "dev.draft.publish",
+            Self::DevDeliver => "dev.draft.deliver",
             Self::MonitoringFetch => "monitoring.fetch",
             Self::LinkedInOAuth => "linkedin.oauth",
             Self::LinkedInVerify => "linkedin.verify",

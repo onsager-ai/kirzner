@@ -8,7 +8,7 @@ mod video;
 pub use article::{Article, ArticleRecord, Asset};
 pub use bundle::Bundle;
 pub use dev::{
-    DevDisclosure, DevDraftMode, DevDraftOutcome, DevDraftReview, DevPublication,
+    DevDelivery, DevDisclosure, DevDraftMode, DevDraftOutcome, DevDraftReview, DevPublication,
     DevPublicationOutcome, execute_dev_draft,
 };
 pub use platforms::{PlatformInfo, is_valid_platform, platform_catalog};

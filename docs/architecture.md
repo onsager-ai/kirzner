@@ -84,10 +84,13 @@ publish approved Bluesky posts and GitHub releases. It reserves each write in
 the campaign ledger and verifies public readback before recording success.
 The DEV publisher keeps separate SQLite claims for draft creation, keyed by the
 account and canonical URL, and publication, keyed by remote draft ID. Each
-claim records its reviewed digest before the write. Creation can be reconciled
-by read only after the exact create response identified the draft. Publication
-checks the current unpublished fields, then independently reads the public
-record and verifies visibility after any rollback. See the
+claim records its reviewed digest before the write. Scheduled delivery uses
+one digest for both claims and allows the two writes only in the two hours
+starting at the approved UTC time. It can resume from a creation receipt
+bound to that digest. Standalone draft receipts and historical publication
+claims keep their own digests. Publication checks the current unpublished
+fields, then independently reads the public record and verifies visibility
+after any rollback. See the
 [DEV CLI and evidence rules](dev-publishing.md).
 External executors still own scheduling and credentials.
 

@@ -1,11 +1,13 @@
 use super::{
-    ARTICLES, Actor, BusinessStore, DevDraftReview, DevResult, Error, Keys, Method, Result,
-    SqlitePool, StatusCode, TargetAction, Transport, UNPUBLISHED, Value, authenticate,
-    has_front_matter_delimiter, invalid, json, live, request, sha256, web_article_absent,
+    ARTICLES, Actor, BusinessStore, DevApproval, DevDraftReview, DevResult, Error, Keys, Method,
+    Result, SqlitePool, StatusCode, TargetAction, Transport, UNPUBLISHED, Value, authenticate,
+    has_front_matter_delimiter, invalid, json, live, request, request_checked, sha256,
+    web_article_absent,
 };
 use serde::{Deserialize, Serialize};
 
-const WRITER_RULE: &str = "Edit this draft only in Kirzner. Leave the DEV editor and other integrations untouched. DEV cannot make publication conditional on the draft revision.";
+pub(super) const WRITER_RULE: &str = "Edit this draft only in Kirzner. Leave the DEV editor and other integrations untouched. DEV cannot make publication conditional on the draft revision.";
+pub(super) const WRITER_POLICY: &str = "kirzner-only";
 
 pub struct DevPublication<'a> {
     draft: &'a DevDraftReview<'a>,
@@ -29,8 +31,8 @@ impl<'a> DevPublication<'a> {
         review["destination"] = json!(self.endpoint());
         review["method"] = json!("PUT");
         review["draft_id"] = json!(self.draft_id);
-        review["writer_policy"] = json!("kirzner-only");
-        review["payload"]["article"]["published"] = json!(true);
+        review["writer_policy"] = json!(WRITER_POLICY);
+        review["payload"] = self.draft.payload(true);
         review
     }
 
@@ -98,6 +100,29 @@ impl<'a> DevPublication<'a> {
         approval_hash: &str,
         alert_operator: impl FnOnce(&str),
     ) -> DevResult<DevPublicationOutcome> {
+        let draft_digest =
+            sha256(&serde_json::to_vec(&self.draft.review()).map_err(|_| Error::Invalid)?);
+        self.execute_approved(
+            pool,
+            api,
+            token,
+            DevApproval::standalone(approval_hash),
+            &draft_digest,
+            alert_operator,
+        )
+        .await
+    }
+
+    pub(super) async fn execute_approved(
+        &self,
+        pool: &SqlitePool,
+        api: &impl Transport,
+        token: &str,
+        approval: DevApproval<'_>,
+        draft_digest: &str,
+        alert_operator: impl FnOnce(&str),
+    ) -> DevResult<DevPublicationOutcome> {
+        let approval_hash = approval.digest;
         let is_created: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM dev_draft_claims WHERE account_id = ?
                AND canonical_url = ? AND native_id = ? AND review_sha256 = ?
@@ -106,9 +131,7 @@ impl<'a> DevPublication<'a> {
         .bind(self.draft.account_id)
         .bind(self.draft.canonical_url)
         .bind(self.draft_id)
-        .bind(sha256(
-            &serde_json::to_vec(&self.draft.review()).map_err(|_| Error::Invalid)?,
-        ))
+        .bind(draft_digest)
         .fetch_one(pool)
         .await?;
         if !is_created {
@@ -168,6 +191,7 @@ impl<'a> DevPublication<'a> {
             });
         }
 
+        approval.check_window()?;
         let inserted = sqlx::query(
             "INSERT INTO dev_publication_claims (native_id, account_id, approval_sha256)
              VALUES (?, ?, ?) ON CONFLICT (native_id) DO NOTHING",
@@ -185,18 +209,22 @@ impl<'a> DevPublication<'a> {
         }
 
         let endpoint = self.endpoint();
-        let update = self.review();
+        let payload = self.draft.payload(true);
         // The response to PUT is not publication evidence. Even a lost response
         // can be followed by a confirmed public read of the same article.
-        let _ = request(
+        if let Err(error @ (Error::DevDispatchEarly | Error::DevDispatchExpired)) = request_checked(
             api,
             Some(token),
             Method::PUT,
             &endpoint,
-            Some(&update["payload"]),
+            Some(&payload),
             StatusCode::OK,
+            Some(approval),
         )
-        .await;
+        .await
+        {
+            return Err(error);
+        }
         let Ok(public) = request(api, None, Method::GET, &endpoint, None, StatusCode::OK).await
         else {
             return Ok(self.unknown());
@@ -374,10 +402,7 @@ impl<'a> DevPublication<'a> {
     }
 
     fn unknown(&self) -> DevPublicationOutcome {
-        DevPublicationOutcome::Unknown {
-            article_id: self.draft_id,
-            alert: "DEV publication is unverified. Check the approved article in DEV before taking further action.".into(),
-        }
+        DevPublicationOutcome::unknown(self.draft_id)
     }
 
     async fn existing_claim(
@@ -483,4 +508,23 @@ pub enum DevPublicationOutcome {
         alert: String,
         differences: Vec<Difference>,
     },
+}
+
+impl DevPublicationOutcome {
+    pub(super) fn unknown(article_id: i64) -> Self {
+        Self::Unknown {
+            article_id,
+            alert: "DEV publication is unverified. Check the approved article in DEV before taking further action.".into(),
+        }
+    }
+
+    pub(super) fn article_id(&self) -> Option<i64> {
+        match *self {
+            Self::Blocked { .. } => None,
+            Self::Unknown { article_id, .. }
+            | Self::Public { article_id, .. }
+            | Self::RolledBack { article_id, .. }
+            | Self::RollbackUnknown { article_id, .. } => Some(article_id),
+        }
+    }
 }

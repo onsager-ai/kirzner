@@ -43,6 +43,67 @@ fn source(dir: &Path, article: &str) -> PathBuf {
 }
 
 #[test]
+fn dev_delivery_previews_offline_and_rejects_other_actions() {
+    let dir = TestDirectory::new();
+    let body = "# Synthetic DEV article\r\n";
+    let markdown = source(&dir.0, body);
+    let data = dir.0.join("unused-data");
+    let canonical = "https://www.marvinzhang.dev/blog/synthetic-dev-article";
+    let args = [
+        "--account-id",
+        "12345",
+        "--version",
+        "7",
+        "--canonical-url",
+        canonical,
+        "--title",
+        "Synthetic article",
+        "--markdown",
+        markdown.to_str().unwrap(),
+        "--disclosure",
+        "none",
+        "--dispatch-at",
+        "2031-05-07T08:00:00Z",
+    ];
+    let command = |verb: &str| {
+        let mut command = Process::new(env!("CARGO_BIN_EXE_kirzner"));
+        command
+            .env("KIRZNER_DATA_DIR", &data)
+            .args(["publish", verb])
+            .args(args);
+        command
+    };
+    let output = command("preview-dev-delivery").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let preview: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(preview["status"], "offline_delivery_preview");
+    assert_eq!(preview["review"]["dispatch_at"], "2031-05-07T08:00:00Z");
+    assert_eq!(preview["review"]["dispatch_before"], "2031-05-07T10:00:00Z");
+    for (operation, published) in [("create", false), ("publish", true)] {
+        let article = &preview["review"][operation]["payload"]["article"];
+        assert_eq!(article["body_markdown"], body);
+        assert_eq!(article["canonical_url"], canonical);
+        assert_eq!(article["published"], published);
+    }
+    let approved_hash = preview["approval_sha256"].as_str().unwrap();
+    for refused in [["--draft-id", "42"], ["--reply-to", "42"]] {
+        let output = command("deliver-dev")
+            .args([
+                "--approval-hash",
+                approved_hash,
+                "--credential",
+                "synthetic",
+            ])
+            .args(["--writer-policy", "kirzner-only"])
+            .args(refused)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+    }
+    assert!(!data.exists());
+}
+
+#[test]
 fn dev_draft_preview_preserves_exact_inputs_and_never_opens_the_store() {
     let dir = TestDirectory::new();
     let body = "# Synthetic DEV article\r\n\r\nExact Markdown bytes.\r\n";

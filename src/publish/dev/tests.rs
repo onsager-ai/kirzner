@@ -1,6 +1,8 @@
 use super::*;
 use std::{cell::RefCell, collections::VecDeque};
 
+mod scheduled;
+
 const ACCOUNT: i64 = 42;
 const DRAFT: i64 = 83;
 const TITLE: &str = "Synthetic article";
@@ -786,29 +788,21 @@ async fn encrypted_dev_credential_only_admits_its_bound_account() {
         )
         .await
         .unwrap();
-    assert_eq!(
+    for target in [TargetAction::DevDraftCreate, TargetAction::DevDeliver] {
+        assert_eq!(
+            store
+                .use_dev_draft(&owner, &credential.id, ACCOUNT + 1, target, async |_| {
+                    panic!("credential admitted for another account")
+                })
+                .await,
+            Err::<(), _>(Error::Target)
+        );
         store
-            .use_dev_draft(
-                &owner,
-                &credential.id,
-                ACCOUNT + 1,
-                TargetAction::DevDraftCreate,
-                async |_| { panic!("credential admitted for another account") }
-            )
-            .await,
-        Err::<(), _>(Error::Target)
-    );
-    store
-        .use_dev_draft(
-            &owner,
-            &credential.id,
-            ACCOUNT,
-            TargetAction::DevDraftCreate,
-            async |token| {
+            .use_dev_draft(&owner, &credential.id, ACCOUNT, target, async |token| {
                 assert_eq!(token, TOKEN);
                 Ok(())
-            },
-        )
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
+    }
 }
