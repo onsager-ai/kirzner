@@ -48,6 +48,14 @@ Without explicit flags, Kirzner reads `kirzner-master-key` and the optional
 If you configure a key, an invalid or missing file prevents the server from
 starting. With no key source configured, the server can run manual workflows.
 
+`kirzner credentials list` validates access to the selected workspace before
+returning credential metadata. For an interactive check, use the service's
+`KIRZNER_DATA_DIR` and pass `--master-key-file` as the account that owns the
+files. In the service, check the files delivered by `LoadCredential=` in
+`CREDENTIALS_DIRECTORY`. A key mismatch means you should check both the
+selected workspace and which keys the process loaded, especially if the active
+key was recently rotated.
+
 On Unix, key files and `kirzner.sqlite3` must be regular files owned by the
 effective user running Kirzner, with no group or other permission bits.
 Modes `0400` and `0600` are valid for key files. The database needs `0600`
