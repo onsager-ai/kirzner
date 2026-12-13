@@ -248,6 +248,29 @@ struct Claim {
     review_sha256: String,
     native_id: Option<i64>,
     confirmed_at: Option<String>,
+    #[sqlx(default)]
+    delivery_content_sha256: Option<String>,
+}
+
+impl Claim {
+    fn matches(&self, digest: &str, delivery_content: Option<&str>) -> bool {
+        self.review_sha256 == digest
+            || (self.confirmed_at.is_some()
+                && delivery_content.is_some()
+                && self.delivery_content_sha256.as_deref() == delivery_content)
+    }
+}
+
+async fn draft_claim(pool: &SqlitePool, review: &DevDraftReview<'_>) -> DevResult<Option<Claim>> {
+    // Read-only recovery also works on workspaces created before the optional
+    // scheduled content binding was added.
+    Ok(
+        sqlx::query_as("SELECT * FROM dev_draft_claims WHERE account_id = ? AND canonical_url = ?")
+            .bind(review.account_id)
+            .bind(review.canonical_url)
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 async fn execute(
@@ -278,16 +301,9 @@ async fn execute_approved(
     mode: DevDraftMode,
 ) -> DevResult<DevDraftOutcome> {
     let digest = approval.digest;
-    let claim: Option<Claim> = sqlx::query_as(
-        "SELECT review_sha256, native_id, confirmed_at FROM dev_draft_claims
-         WHERE account_id = ? AND canonical_url = ?",
-    )
-    .bind(review.account_id)
-    .bind(review.canonical_url)
-    .fetch_optional(pool)
-    .await?;
+    let claim = draft_claim(pool, review).await?;
     let (draft_id, confirmed_at) = if let Some(claim) = claim {
-        if claim.review_sha256 != digest {
+        if !claim.matches(digest, approval.delivery_content) {
             return Err(Error::DevDraftHeld);
         }
         let id = claim.native_id.ok_or(Error::DevDraftUnknown)?;
@@ -303,36 +319,49 @@ async fn execute_approved(
             return Err(Error::NotFound);
         }
         authenticate(api, token, review.account_id).await?;
+        let request = build_request(
+            Some(token),
+            Method::POST,
+            ARTICLES,
+            Some(&review.payload(false)),
+        )?;
         approval.check_window()?;
         // Committed before dispatch. Under a race only the inserting caller
         // can send, and a crash or ambiguous result never releases the claim.
         let inserted = sqlx::query(
-            "INSERT INTO dev_draft_claims (account_id, canonical_url, review_sha256)
-             VALUES (?, ?, ?) ON CONFLICT (account_id, canonical_url) DO NOTHING",
+            "INSERT INTO dev_draft_claims
+                (account_id, canonical_url, review_sha256, delivery_content_sha256)
+             VALUES (?, ?, ?, ?) ON CONFLICT (account_id, canonical_url) DO NOTHING",
         )
         .bind(review.account_id)
         .bind(review.canonical_url)
         .bind(digest)
+        .bind(approval.delivery_content)
         .execute(pool)
         .await?;
         if inserted.rows_affected() != 1 {
             return Err(Error::DevDraftUnknown);
         }
-        let payload = review.payload(false);
-        let article = request_checked(
-            api,
-            Some(token),
-            Method::POST,
-            ARTICLES,
-            Some(&payload),
-            StatusCode::CREATED,
-            Some(approval),
-        )
-        .await
-        .map_err(|error| match error {
-            Error::DevDispatchEarly | Error::DevDispatchExpired => error,
-            _ => Error::DevDraftUnknown,
-        })?;
+        if let Err(error) = approval.check_window() {
+            // Only the caller that inserted this claim can reach here, and
+            // it has not handed the request to transport.
+            sqlx::query(
+                "DELETE FROM dev_draft_claims
+                 WHERE account_id = ? AND canonical_url = ? AND review_sha256 = ?
+                   AND delivery_content_sha256 IS ?
+                   AND native_id IS NULL AND confirmed_at IS NULL",
+            )
+            .bind(review.account_id)
+            .bind(review.canonical_url)
+            .bind(digest)
+            .bind(approval.delivery_content)
+            .execute(pool)
+            .await?;
+            return Err(error);
+        }
+        let article = send_request(api, request, StatusCode::CREATED)
+            .await
+            .map_err(|_| Error::DevDraftUnknown)?;
         let id = review.creation_id(&article).ok_or(Error::DevDraftUnknown)?;
         let receipt = sqlx::query(
             "UPDATE dev_draft_claims SET native_id = ?
@@ -458,18 +487,16 @@ async fn request(
     payload: Option<&Value>,
     expected_status: StatusCode,
 ) -> DevResult<Value> {
-    request_checked(api, token, method, endpoint, payload, expected_status, None).await
+    let request = build_request(token, method, endpoint, payload)?;
+    send_request(api, request, expected_status).await
 }
 
-async fn request_checked(
-    api: &impl Transport,
+fn build_request(
     token: Option<&str>,
     method: Method,
     endpoint: &str,
     payload: Option<&Value>,
-    expected_status: StatusCode,
-    approval: Option<DevApproval<'_>>,
-) -> DevResult<Value> {
+) -> DevResult<Request> {
     let mut request = Request::new(method, Url::parse(endpoint).expect("fixed DEV endpoint"));
     if let Some(token) = token {
         let mut key = HeaderValue::from_str(token).map_err(|_| Error::Invalid)?;
@@ -495,9 +522,14 @@ async fn request_checked(
                 .into(),
         );
     }
-    if let Some(approval) = approval {
-        approval.check_window()?;
-    }
+    Ok(request)
+}
+
+async fn send_request(
+    api: &impl Transport,
+    request: Request,
+    expected_status: StatusCode,
+) -> DevResult<Value> {
     let (status, document) = api.send(request).await?;
     if status != expected_status {
         check_status(status)?;

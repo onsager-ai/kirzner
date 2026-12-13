@@ -61,18 +61,25 @@ Both write requests must start at or after the reviewed time and before the
 two-hour window ends. Verification and any immediate rollback can finish
 after the window. A changed payload, version, account, canonical URL or
 dispatch time requires a fresh review and approval. An existing claim on the
-same account and canonical URL still holds the article, including a claim
-from the draft-only flow.
+same account and canonical URL holds the article, including a claim from
+the draft-only flow.
 
 Kirzner checks the credential against the approved DEV account, then reserves
 creation before sending the draft. It can resume within the window when it
 has saved the exact creation receipt and can still verify the draft is
 unpublished. It checks the account and current unpublished fields again
-before reserving and sending publication. An ambiguous write is held and
-never resent. If the deadline passes before publication, check DEV for a
-private draft or an unverified write before proceeding. The JSON outcome
-reports the verified public result, a block, an unknown publication or a
-rollback. The command exits successfully only for a verified public result.
+before reserving and sending publication. If the last local deadline check
+stops a write before it is sent, Kirzner releases that write's claim. A fresh
+approval can then create the draft if creation never started, or publish the
+same confirmed scheduled draft if its approved article fields and version are
+unchanged. An ambiguous write stays held. Check DEV before taking further
+action on an uncertain result.
+
+If the command's output was lost, rerun `deliver-dev` with the same reviewed
+inputs and digest. After expiration, it reads the durable result from the
+local workspace without opening the credential or contacting DEV. It
+reports an unknown status for a claimed write whose result could not be
+established. The command exits successfully only for a verified public result.
 
 ## Create an unpublished draft only
 

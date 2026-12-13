@@ -732,10 +732,16 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     );
                     return Ok(ExitCode::SUCCESS);
                 }
+                let store = if final_review.dispatch_expired() {
+                    let url = format!("sqlite://{}", data.join("kirzner.sqlite3").display());
+                    BusinessStore::connect_readonly(&url).await?
+                } else {
+                    open_business_store(&data).await?
+                };
                 final_review
                     .deliver(
-                        &open_business_store(&data).await?,
-                        key_files.load()?,
+                        &store,
+                        || key_files.load(),
                         text(options["--credential"])?,
                         text(options["--approval-hash"])?,
                         alert_operator,

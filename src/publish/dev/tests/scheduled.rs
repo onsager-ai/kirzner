@@ -131,17 +131,141 @@ fn scheduled_invocation_requires_its_own_digest_and_current_utc_window() {
     let draft = review(DevDisclosure::None, 1);
     let now = OffsetDateTime::now_utc();
     let early = DevDelivery::new(&draft, now + Duration::minutes(1)).unwrap();
-    assert!(matches!(
-        early.authorize(&approval_hash(&early)),
-        Err(PublishError::Credential(Error::DevDispatchEarly))
-    ));
+    assert_eq!(
+        early
+            .authorize(&approval_hash(&early))
+            .unwrap()
+            .check_window(),
+        Err(Error::DevDispatchEarly)
+    );
     let late = DevDelivery::new(&draft, now - Duration::hours(2)).unwrap();
-    assert!(matches!(
-        late.authorize(&approval_hash(&late)),
-        Err(PublishError::Credential(Error::DevDispatchExpired))
-    ));
+    assert_eq!(
+        late.authorize(&approval_hash(&late))
+            .unwrap()
+            .check_window(),
+        Err(Error::DevDispatchExpired)
+    );
     let other_offset = time::UtcOffset::from_hms(1, 0, 0).unwrap();
     assert!(DevDelivery::new(&draft, now.to_offset(other_offset)).is_err());
+}
+
+#[tokio::test]
+async fn expiry_after_each_committed_claim_releases_only_the_unsent_write() {
+    use std::cell::Cell;
+    thread_local! {
+        static REMAINING_CHECKS: Cell<usize> = const { Cell::new(0) };
+    }
+    fn clock() -> OffsetDateTime {
+        let end = OffsetDateTime::UNIX_EPOCH + Duration::hours(2);
+        REMAINING_CHECKS.with(|checks| {
+            let remaining = checks.get();
+            checks.set(remaining.saturating_sub(1));
+            if remaining == 0 {
+                end
+            } else {
+                end - Duration::seconds(1)
+            }
+        })
+    }
+
+    for expire_before_publish in [false, true] {
+        let business = BusinessStore::connect("sqlite::memory:").await.unwrap();
+        let pool = business.dev_draft_pool();
+        let draft = review(DevDisclosure::None, 1);
+        let expired = DevDelivery::new(&draft, OffsetDateTime::UNIX_EPOCH).unwrap();
+        let digest = approval_hash(&expired);
+        let mut approval = expired.authorize(&digest).unwrap();
+        approval.now = clock;
+
+        // Record that the write claim existed before cleanup. All DEV requests
+        // in this test use the synthetic transport.
+        let table = if expire_before_publish {
+            "dev_publication_claims"
+        } else {
+            "dev_draft_claims"
+        };
+        sqlx::raw_sql(&format!(
+            "CREATE TABLE claim_trace (event TEXT);
+             CREATE TRIGGER claimed AFTER INSERT ON {table}
+               BEGIN INSERT INTO claim_trace VALUES ('inserted'); END;
+             CREATE TRIGGER released AFTER DELETE ON {table}
+               BEGIN INSERT INTO claim_trace VALUES ('deleted'); END;"
+        ))
+        .execute(pool)
+        .await
+        .unwrap();
+        let mut expected = vec![owner()];
+        if expire_before_publish {
+            expected.extend([
+                post("no_ai", Ok((StatusCode::CREATED, creation("no_ai")))),
+                get(UNPUBLISHED, json!([unpublished()])),
+                owner(),
+                get(UNPUBLISHED, json!([unpublished()])),
+            ]);
+        }
+        let fake = Fake::with(expected);
+        REMAINING_CHECKS.set(if expire_before_publish { 4 } else { 2 });
+        assert_eq!(
+            expired
+                .execute(pool, &fake, TOKEN, approval, |_, _| {})
+                .await,
+            Err(Error::DevDispatchExpired)
+        );
+        fake.done();
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT event FROM claim_trace ORDER BY rowid")
+                .fetch_all(pool)
+                .await
+                .unwrap(),
+            ["inserted", "deleted"]
+        );
+        let original = draft_claim(pool, &draft).await.unwrap();
+        if expire_before_publish {
+            let original = original.unwrap();
+            assert_eq!(original.native_id, Some(DRAFT));
+            assert!(original.confirmed_at.is_some());
+            assert_eq!(original.review_sha256, digest);
+        } else {
+            assert!(original.is_none());
+        }
+
+        // A fresh approval can publish the unchanged verified draft without
+        // a second POST, or create it if the old POST never happened.
+        let fresh = due(&draft);
+        let fresh_digest = approval_hash(&fresh);
+        let mut expected = vec![owner()];
+        if !expire_before_publish {
+            expected.extend([
+                post("no_ai", Ok((StatusCode::CREATED, creation("no_ai")))),
+                get(UNPUBLISHED, json!([unpublished()])),
+                owner(),
+            ]);
+        }
+        expected.extend([
+            get(UNPUBLISHED, json!([unpublished()])),
+            publish("no_ai", Ok((StatusCode::OK, Value::Null))),
+            get(PUBLIC_API, public_article("no_ai")),
+        ]);
+        let fake = Fake::with(expected);
+        let fresh_approval = fresh.authorize(&fresh_digest).unwrap();
+        let result = fresh
+            .execute(pool, &fake, TOKEN, fresh_approval, |_, _| {})
+            .await;
+        assert!(matches!(
+            result,
+            Ok(DevPublicationOutcome::Public { article_id: DRAFT, ref approval_sha256, .. })
+                if approval_sha256 == &fresh_digest
+        ));
+        fake.done();
+        let mut after_expiry = fresh_approval;
+        after_expiry.now = || OffsetDateTime::now_utc() + Duration::hours(2);
+        assert_eq!(
+            fresh
+                .execute(pool, &fake, TOKEN, after_expiry, |_, _| {})
+                .await,
+            result
+        );
+    }
 }
 
 #[test]
@@ -188,6 +312,12 @@ async fn repeats_and_concurrent_dispatch_send_only_one_create_and_publication() 
     let delivery = due(&review);
     let digest = approval_hash(&delivery);
     let approval = delivery.authorize(&digest).unwrap();
+    let mut expired = approval;
+    expired.now = || OffsetDateTime::now_utc() + Duration::hours(2);
+    let fresh =
+        DevDelivery::new(&review, OffsetDateTime::now_utc() - Duration::seconds(1)).unwrap();
+    let fresh_digest = approval_hash(&fresh);
+    let fresh_approval = fresh.authorize(&fresh_digest).unwrap();
     let paused = PausedWrites {
         fake: Fake::with([
             owner(),
@@ -210,22 +340,34 @@ async fn repeats_and_concurrent_dispatch_send_only_one_create_and_publication() 
             paused.entered.notified().await;
             assert_eq!(
                 delivery
-                    .execute(pool, &no_requests, TOKEN, approval, |_, _| {})
+                    .execute(pool, &no_requests, TOKEN, expired, |_, _| {})
                     .await,
                 Err(Error::DevDraftUnknown)
+            );
+            assert_eq!(
+                fresh
+                    .execute(pool, &no_requests, TOKEN, fresh_approval, |_, _| {})
+                    .await,
+                Err(Error::DevDraftHeld)
             );
             paused.resume.notify_one();
 
             paused.entered.notified().await;
             assert!(matches!(
                 delivery
-                    .execute(pool, &no_requests, TOKEN, approval, |_, _| {})
+                    .execute(pool, &no_requests, TOKEN, expired, |_, _| {})
                     .await,
                 Ok(DevPublicationOutcome::Unknown {
                     article_id: DRAFT,
                     ..
                 })
             ));
+            assert_eq!(
+                fresh
+                    .execute(pool, &no_requests, TOKEN, fresh_approval, |_, _| {})
+                    .await,
+                Err(Error::DevDraftHeld)
+            );
             paused.resume.notify_one();
         },
     );
@@ -249,7 +391,7 @@ async fn repeats_and_concurrent_dispatch_send_only_one_create_and_publication() 
     ));
     assert_eq!(
         delivery
-            .execute(pool, &no_requests, TOKEN, approval, |_, _| {})
+            .execute(pool, &no_requests, TOKEN, expired, |_, _| {})
             .await,
         result
     );
@@ -362,6 +504,7 @@ async fn missing_or_unverified_creation_response_holds_the_whole_delivery() {
     let mut wrong = creation("some_ai");
     wrong["user"]["user_id"] = json!(ACCOUNT + 1);
     for reply in [
+        Err(Error::DevDispatchExpired),
         Err(Error::ProviderUnavailable),
         Ok((StatusCode::CREATED, wrong)),
         Ok((StatusCode::CREATED, creation("no_ai"))),
@@ -387,7 +530,7 @@ async fn missing_or_unverified_creation_response_holds_the_whole_delivery() {
 
 #[tokio::test]
 async fn scheduled_publication_rolls_back_on_mismatch_and_holds_uncertain_writes() {
-    for mismatch in [false, true] {
+    for (mismatch, rollback_verified) in [(false, false), (true, true), (true, false)] {
         let business = BusinessStore::connect("sqlite::memory:").await.unwrap();
         let pool = business.dev_draft_pool();
         let review = review(DevDisclosure::None, 1);
@@ -408,7 +551,11 @@ async fn scheduled_publication_rolls_back_on_mismatch_and_holds_uncertain_writes
                 rollback(),
                 get(UNPUBLISHED, json!([unpublished()])),
                 missing(PUBLIC_API),
-                missing(PUBLIC_URL),
+                if rollback_verified {
+                    missing(PUBLIC_URL)
+                } else {
+                    get(PUBLIC_URL, Value::Null)
+                },
             ]);
         } else {
             expected.push(missing(PUBLIC_API));
@@ -423,17 +570,24 @@ async fn scheduled_publication_rolls_back_on_mismatch_and_holds_uncertain_writes
             })
             .await;
         assert_eq!(alerted, mismatch);
-        if mismatch {
+        if rollback_verified {
             assert!(matches!(
                 result,
                 Ok(DevPublicationOutcome::RolledBack { .. })
             ));
+        } else if mismatch {
+            assert!(matches!(
+                result,
+                Ok(DevPublicationOutcome::RollbackUnknown { .. })
+            ));
         } else {
             assert!(matches!(result, Ok(DevPublicationOutcome::Unknown { .. })));
         }
+        let mut expired = approval;
+        expired.now = || OffsetDateTime::now_utc() + Duration::hours(2);
         assert_eq!(
             delivery
-                .execute(pool, &fake, TOKEN, approval, |_, _| panic!(
+                .execute(pool, &fake, TOKEN, expired, |_, _| panic!(
                     "unexpected alert"
                 ))
                 .await,
