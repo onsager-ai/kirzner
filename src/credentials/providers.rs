@@ -180,7 +180,9 @@ impl Verifier for LiveVerifier {
                         .verify_credential()
                         .await?,
                 },
-                Payload::Dev { account_id, token } => {
+                Payload::Dev {
+                    account_id, token, ..
+                } => {
                     crate::publish::dev::verify_owner(*account_id, token).await?;
                     VerifiedIdentity::Dev {
                         account: account_id.to_string(),

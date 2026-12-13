@@ -83,7 +83,10 @@ fetch it or claim that a remote post was verified. The local campaign CLI can
 publish approved Bluesky posts and GitHub releases. It reserves each write in
 the campaign ledger and verifies public readback before recording success.
 The DEV publisher keeps separate SQLite claims for draft creation, keyed by the
-account and canonical URL, and publication, keyed by remote draft ID. Each
+account and canonical URL, and publication, keyed by remote draft ID. Key
+import verifies the account with DEV before opening the store for writes.
+The encrypted payload includes the verified username, which is optional for
+older entries. The numeric account ID binds key rotation and publishing. Each
 claim records its reviewed digest before the write. Scheduled delivery uses
 one digest for both claims and allows the two writes only in the two hours
 starting at the approved UTC time. It can resume from a creation receipt

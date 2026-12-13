@@ -159,17 +159,26 @@ copies and notifications may already have reached readers.
 
 Once live setup is authorized, generate a key in **Settings → Extensions →
 DEV API Keys**. From the local owner account, pass it on private stdin to
-`kirzner credentials import-dev-key --account-id <approved-id>`. Use a password
+`kirzner credentials import-dev-key`. Use a password
 manager's piped output or redirect a privately owned `0600` file and remove the
 temporary file after import. Keep the key out of arguments, environment
 variables, logs and article files.
 
-Kirzner uses its existing master key file and encrypted credential store.
-Import first checks the numeric ID at `https://dev.to/api/users/me`, then shows
-the credential ID. Reimport with the same verified account to rotate in place,
-then revoke the old key in DEV. On retirement revoke both the DEV key and the
-stored credential. The client uses fixed HTTPS DEV endpoints and does not
-follow redirects or retry requests.
+Kirzner gets the numeric account ID and username from one authenticated request
+to `https://dev.to/api/users/me`. It saves both with the key in the existing
+encrypted credential store and prints the verified username on success. Use
+`kirzner credentials list` to find the stored credential ID for publishing.
+If you already know the DEV username, add `--expected-username <name>`.
+The username must match exactly, including case, before Kirzner opens the
+workspace. On mismatch the command reports a generic credential target error.
+If you already know the numeric account ID, add `--account-id <approved-id>`
+to reject a key for a different account and get the credential metadata JSON
+on success.
+
+Reimport a key for the same numeric account to rotate it in place, then
+revoke the old key in DEV. On retirement revoke both the DEV key and the stored
+credential. The client uses fixed HTTPS DEV endpoints without redirects or
+retries.
 [DEV key settings](https://dev.to/settings/extensions) · [Kirzner key files](self-hosting.md#credential-key-files)
 
 ## Manual fallback

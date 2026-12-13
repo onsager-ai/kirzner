@@ -445,12 +445,68 @@ pub(crate) async fn verify_owner(account_id: i64, token: &str) -> DevResult<()> 
     authenticate(&live()?, token, account_id).await
 }
 
+/// A DEV key and the identity returned by DEV for that key.
+pub struct VerifiedDevKey<'a> {
+    pub(crate) account_id: i64,
+    pub(crate) token: &'a str,
+    username: String,
+}
+
+impl<'a> VerifiedDevKey<'a> {
+    pub async fn verify(
+        token: &'a str,
+        expected_account_id: Option<i64>,
+        expected_username: Option<&str>,
+    ) -> DevResult<Self> {
+        Self::verify_with(&live()?, token, expected_account_id, expected_username).await
+    }
+
+    async fn verify_with(
+        api: &impl Transport,
+        token: &'a str,
+        expected_account_id: Option<i64>,
+        expected_username: Option<&str>,
+    ) -> DevResult<Self> {
+        if !credentials::valid_dev_token(token) || expected_account_id.is_some_and(|id| id <= 0) {
+            return Err(Error::Invalid);
+        }
+        let account = owner_account(api, token).await?;
+        let account_id = account["id"]
+            .as_i64()
+            .filter(|id| *id > 0)
+            .ok_or(Error::ProviderUnavailable)?;
+        if expected_account_id.is_some_and(|id| id != account_id) {
+            return Err(Error::Target);
+        }
+        let username = account["username"]
+            .as_str()
+            .filter(|username| credentials::valid_dev_username(username, token))
+            .ok_or(Error::ProviderUnavailable)?;
+        if expected_username.is_some_and(|expected| expected != username) {
+            return Err(Error::Target);
+        }
+        Ok(Self {
+            account_id,
+            token,
+            username: username.to_owned(),
+        })
+    }
+
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+}
+
 async fn authenticate(api: &impl Transport, token: &str, account_id: i64) -> DevResult<()> {
-    let account = request(api, Some(token), Method::GET, ME, None, StatusCode::OK).await?;
+    let account = owner_account(api, token).await?;
     if account["id"].as_i64() != Some(account_id) {
         return Err(Error::Target);
     }
     Ok(())
+}
+
+async fn owner_account(api: &impl Transport, token: &str) -> DevResult<Value> {
+    request(api, Some(token), Method::GET, ME, None, StatusCode::OK).await
 }
 
 trait Transport {

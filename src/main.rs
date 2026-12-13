@@ -52,7 +52,7 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish linkedin --credential <id> --post <post.json> \
     [--approval-hash <sha256>] [--api-version <YYYYMM>]\n  \
     kirzner credentials import-x-app [--file <secret-file>]\n  \
-    kirzner credentials import-dev-key --account-id <id> < <private-key-file>\n  \
+    kirzner credentials import-dev-key [--account-id <id>] [--expected-username <name>] < <private-key-file>\n  \
     kirzner credentials import-browser-session --provider <juejin|zhihu|xiaohongshu|wechat_oa> \
     --account <id> [--file <storage-state.json>]\n  \
     kirzner browser prefill --platform <juejin|zhihu|xiaohongshu|wechat_oa> \
@@ -591,6 +591,17 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     if let [group, rest @ ..] = args.as_slice()
         && group == "credentials"
     {
+        if let [verb, options @ ..] = rest
+            && verb == "import-dev-key"
+        {
+            return Ok(match import_dev_key(&data, options, &key_files).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            });
+        }
         if let [verb] = rest
             && verb == "list"
         {
@@ -1120,6 +1131,56 @@ async fn credentials_list(data: &Path, key_files: &KeyFiles) -> Result<(), Crede
     writeln!(io::stdout().lock(), "{json}").map_err(|_| CredentialListError::Output)
 }
 
+async fn import_dev_key(
+    data: &Path,
+    args: &[OsString],
+    key_files: &KeyFiles,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use credentials::Error;
+
+    let flags = flags_optional(args, &[], &["--account-id", "--expected-username"])?;
+    let account_id = flags
+        .get("--account-id")
+        .map(|value| text(value)?.parse().map_err(|_| usage()))
+        .transpose()?;
+    let expected_username = flags
+        .get("--expected-username")
+        .map(|value| text(value))
+        .transpose()?;
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        return Err("Supply the DEV key via private stdin".into());
+    }
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    const LIMIT: u64 = 4096;
+    stdin
+        .lock()
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Invalid)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(Error::Invalid.into());
+    }
+    let token = std::str::from_utf8(&bytes)
+        .map_err(|_| Error::Invalid)?
+        .trim_end_matches(['\r', '\n']);
+    let keys = key_files.load()?;
+    let key = publish::VerifiedDevKey::verify(token, account_id, expected_username).await?;
+    let database = open_business_store(data)
+        .await
+        .map_err(|_| Error::Database)?
+        .credential_database();
+    let store = database.open(keys).await?;
+    let credential = store.save_dev_key(&key).await?;
+    let output = if account_id.is_some() {
+        serde_json::to_string_pretty(&credential).map_err(|_| CredentialListError::Output)?
+    } else {
+        key.username().to_owned()
+    };
+    writeln!(io::stdout().lock(), "{output}").map_err(|_| CredentialListError::Output)?;
+    Ok(())
+}
+
 async fn credentials_cli(
     data: &Path,
     args: &[OsString],
@@ -1132,31 +1193,6 @@ async fn credentials_cli(
     };
     eprintln!("Kirzner data directory: {}", data.display());
     match args {
-        [verb, args @ ..] if verb == "import-dev-key" => {
-            let flags = flags(args, &["--account-id"])?;
-            let account_id = text(flags["--account-id"])?.parse().map_err(|_| usage())?;
-            let stdin = io::stdin();
-            if stdin.is_terminal() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Supply the DEV key via private stdin",
-                )
-                .into());
-            }
-            let mut bytes = zeroize::Zeroizing::new(Vec::new());
-            const LIMIT: u64 = 4096;
-            stdin.lock().take(LIMIT + 1).read_to_end(&mut bytes)?;
-            if bytes.len() as u64 > LIMIT {
-                return Err(credentials::Error::Invalid.into());
-            }
-            let token = std::str::from_utf8(&bytes)
-                .map_err(|_| credentials::Error::Invalid)?
-                .trim_end_matches(['\r', '\n']);
-            let database = open_business_store(data).await?.credential_database();
-            let store = database.open(key_files.load()?).await?;
-            let credential = store.import_dev_key(account_id, token).await?;
-            println!("{}", serde_json::to_string_pretty(&credential)?);
-        }
         [verb, args @ ..] if verb == "import-browser-session" => {
             let flags = flags_optional(args, &["--provider", "--account"], &["--file"])?;
             let provider = browser_runner::platform(text(flags["--provider"])?)?;

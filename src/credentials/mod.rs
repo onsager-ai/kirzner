@@ -350,6 +350,7 @@ pub enum Payload {
     Dev {
         account_id: i64,
         token: String,
+        username: Option<String>,
     },
     GitHub {
         token: String,
@@ -449,6 +450,8 @@ struct BlueskyPayload<T> {
 struct DevPayload<T> {
     account_id: i64,
     token: T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<T>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -583,6 +586,7 @@ impl Payload {
                 Self::Dev {
                     account_id: input.account_id,
                     token: input.token,
+                    username: input.username,
                 }
             }
             Provider::GitHub => {
@@ -658,10 +662,16 @@ impl Payload {
                 identifier,
                 password,
             } => crate::campaign::valid_bluesky_handle(identifier) && !password.is_empty(),
-            Self::Dev { account_id, token } => {
+            Self::Dev {
+                account_id,
+                token,
+                username,
+            } => {
                 *account_id > 0
-                    && !token.is_empty()
-                    && token.bytes().all(|byte| byte.is_ascii_graphic())
+                    && valid_dev_token(token)
+                    && username
+                        .as_deref()
+                        .is_none_or(|name| valid_dev_username(name, token))
             }
             Self::GitHub { token } => !token.is_empty(),
             Self::Vercel {
@@ -745,9 +755,14 @@ impl Payload {
                 identifier,
                 password,
             }),
-            Self::Dev { account_id, token } => serde_json::to_vec(&DevPayload {
+            Self::Dev {
+                account_id,
+                token,
+                username,
+            } => serde_json::to_vec(&DevPayload {
                 account_id: *account_id,
                 token,
+                username: username.as_ref(),
             }),
             Self::GitHub { token } => serde_json::to_vec(&GitHubPayload { token }),
             Self::Vercel {
@@ -842,6 +857,14 @@ pub(crate) fn valid_linkedin_subject(value: &str) -> bool {
     value.len() <= 128 && target_segment(value)
 }
 
+pub(crate) fn valid_dev_token(token: &str) -> bool {
+    !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+pub(crate) fn valid_dev_username(username: &str, token: &str) -> bool {
+    username.len() <= 128 && target_segment(username) && !username.contains(token)
+}
+
 fn target_segment(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -865,6 +888,17 @@ pub(crate) fn timestamp(at: OffsetDateTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dev_payload_round_trips_with_or_without_username() {
+        for plaintext in [
+            br#"{"account_id":42,"token":"synthetic-key"}"#.as_slice(),
+            br#"{"account_id":42,"token":"synthetic-key","username":"synthetic-author"}"#,
+        ] {
+            let payload = Payload::parse(Provider::Dev, plaintext).unwrap();
+            assert_eq!(payload.canonical().unwrap().as_slice(), plaintext);
+        }
+    }
 
     #[test]
     fn all_provider_wire_names_round_trip() {
