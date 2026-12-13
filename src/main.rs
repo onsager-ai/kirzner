@@ -566,8 +566,9 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 _ => return Err(usage().into()),
             }
         }
+        let keys = key_files.load()?;
         let store = open_business_store(&data).await?;
-        let credentials = store.credential_database().open(key_files.load()?).await?;
+        let credentials = store.credential_database().open(keys).await?;
         let collected = Collector::live()?
             .collect(
                 &store,
@@ -776,12 +777,15 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     println!("{}", serde_json::to_string_pretty(&publication.preview()?)?);
                     return Ok(ExitCode::SUCCESS);
                 }
+                let credential = text(options["--credential"])?;
+                let hash = text(options["--approval-hash"])?;
+                let keys = key_files.load()?;
                 publication
                     .publish(
                         &open_business_store(&data).await?,
-                        key_files.load()?,
-                        text(options["--credential"])?,
-                        text(options["--approval-hash"])?,
+                        keys,
+                        credential,
+                        hash,
                         |alert| alert_operator(draft_id, alert),
                     )
                     .await?
@@ -804,12 +808,15 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         } else {
             publish::DevDraftMode::Reconcile
         };
+        let credential = text(options["--credential"])?;
+        let hash = text(options["--approval-hash"])?;
+        let keys = key_files.load()?;
         let outcome = publish::execute_dev_draft(
             &open_business_store(&data).await?,
-            key_files.load()?,
-            text(options["--credential"])?,
+            keys,
+            credential,
             &review,
-            text(options["--approval-hash"])?,
+            hash,
             mode,
         )
         .await?;
@@ -888,11 +895,11 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 {
                     return Err(usage().into());
                 }
-                let store = open_business_store(&data).await?;
-                let store = store.credential_database().open(key_files.load()?).await?;
+                let file = text(file)?;
+                let store = open_credential_store(&data, &key_files).await?;
                 let results = campaign::run_campaign_with_credentials(
                     &std::env::current_dir()?,
-                    text(file)?,
+                    file,
                     campaign::CampaignCredentials {
                         store: &store,
                         github_id,
@@ -992,11 +999,18 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         cli => cli,
     };
-    let store = open_business_store(&data).await?;
     if let Some(cli) = cli {
+        let store = open_business_store(&data).await?;
         cli.run(&store, &data).await?;
         return Ok(ExitCode::SUCCESS);
     }
+    let keys = if key_files.current.is_some() || std::env::var_os("CREDENTIALS_DIRECTORY").is_some()
+    {
+        Some(key_files.load()?)
+    } else {
+        None
+    };
+    let store = open_business_store(&data).await?;
     let port = std::env::var("KIRZNER_PORT")
         .unwrap_or_else(|_| "4317".into())
         .parse::<u16>()?;
@@ -1009,12 +1023,10 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             "Frontend build absent. Run npm --prefix frontend ci and npm --prefix frontend run build. The API is available."
         );
     }
-    let credential_store =
-        if key_files.current.is_some() || std::env::var_os("CREDENTIALS_DIRECTORY").is_some() {
-            Some(store.credential_database().open(key_files.load()?).await?)
-        } else {
-            None
-        };
+    let credential_store = match keys {
+        Some(keys) => Some(store.credential_database().open(keys).await?),
+        None => None,
+    };
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     println!("Kirzner ({}) http://127.0.0.1:{port}", store.backend());
     axum::serve(
@@ -1039,6 +1051,15 @@ async fn open_business_store(data: &Path) -> Result<BusinessStore, Box<dyn std::
     std::fs::create_dir_all(data)?;
     let url = format!("sqlite://{}", data.join("kirzner.sqlite3").display());
     Ok(BusinessStore::connect(&url).await?)
+}
+
+async fn open_credential_store(
+    data: &Path,
+    key_files: &KeyFiles,
+) -> Result<credentials::Store, Box<dyn std::error::Error>> {
+    let keys = key_files.load()?;
+    let database = open_business_store(data).await?.credential_database();
+    Ok(database.open(keys).await?)
 }
 
 async fn campaign_preflight(
@@ -1218,8 +1239,7 @@ async fn credentials_cli(
                     .read_to_end(&mut bytes)
                     .map_err(|_| credentials::Error::Invalid)?;
             }
-            let database = open_business_store(data).await?.credential_database();
-            let store = database.open(key_files.load()?).await?;
+            let store = open_credential_store(data, key_files).await?;
             let credential = store
                 .import_browser_session(&Actor::system(), provider, account, &bytes)
                 .await?;
@@ -1250,8 +1270,7 @@ async fn credentials_cli(
             if bytes.len() as u64 > LIMIT {
                 return Err(credentials::Error::Invalid.into());
             }
-            let database = open_business_store(data).await?.credential_database();
-            let store = database.open(key_files.load()?).await?;
+            let store = open_credential_store(data, key_files).await?;
             let actor = Actor::system();
             let app = if verb == "import-x-app" {
                 store.import_x_app(&actor, &bytes).await?
@@ -1390,15 +1409,21 @@ async fn browser_cli(
         }
         let post = flags.require("--post")?;
         let provider = flags.campaign_provider()?;
+        let credential = flags.get("--credential")?;
+        let mut keys = approved.map(|_| key_files.load()).transpose()?;
         let business = open_business_store(data).await?;
-        let (provider, credential_id) = match (provider, flags.get("--credential")?) {
-            (Some(provider), Some(id)) => (provider, id.to_owned()),
+        let database = business.credential_database();
+        let (provider, credential_id, mut store) = match (provider, credential) {
+            (Some(provider), Some(id)) => (provider, id.to_owned(), None),
             (provider, id) => {
-                let store = business
-                    .credential_database()
-                    .open(key_files.load()?)
-                    .await?;
-                campaign_browser_credential(&store, provider, id).await?
+                let keys = match keys.take() {
+                    Some(keys) => keys,
+                    None => key_files.load()?,
+                };
+                let store = database.open(keys).await?;
+                let (provider, credential_id) =
+                    campaign_browser_credential(&store, provider, id).await?;
+                (provider, credential_id, Some(store))
             }
         };
         let draft = business
@@ -1412,8 +1437,19 @@ async fn browser_cli(
                 flags.allow_held,
             )
             .await?;
-        return prefill_browser_draft(data, provider, &credential_id, &draft, approved, key_files)
-            .await;
+        if let Some(keys) = keys {
+            store = Some(database.open(keys).await?);
+        }
+        return prefill_browser_draft(
+            data,
+            provider,
+            &credential_id,
+            &draft,
+            approved,
+            store,
+            key_files,
+        )
+        .await;
     }
 
     if flags.allow_draft || flags.allow_held || flags.values.contains_key("--channel") {
@@ -1431,8 +1467,16 @@ async fn browser_cli(
             tags: Vec::new(),
             images: flags.images,
         };
-        return prefill_browser_draft(data, provider, credential_id, &draft, approved, key_files)
-            .await;
+        return prefill_browser_draft(
+            data,
+            provider,
+            credential_id,
+            &draft,
+            approved,
+            None,
+            key_files,
+        )
+        .await;
     }
 
     let post_path = Path::new(flags.values.get("--post").copied().ok_or_else(usage)?);
@@ -1447,6 +1491,7 @@ async fn browser_cli(
         );
         return Ok(());
     };
+    let store = open_credential_store(data, key_files).await?;
     run_browser(
         browser_runner::Prefill {
             data_dir: data,
@@ -1455,7 +1500,7 @@ async fn browser_cli(
             post_path,
             approval_hash,
         },
-        key_files,
+        &store,
     )
     .await
 }
@@ -1504,6 +1549,7 @@ async fn prefill_browser_draft(
     credential_id: &str,
     draft: &browser_runner::Draft,
     approved: Option<&str>,
+    store: Option<credentials::Store>,
     key_files: &KeyFiles,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let Some(approval_hash) = approved else {
@@ -1514,6 +1560,10 @@ async fn prefill_browser_draft(
         return Ok(());
     };
     let post = TempBrowserDraft::write(draft)?;
+    let store = match store {
+        Some(store) => store,
+        None => open_credential_store(data, key_files).await?,
+    };
     run_browser(
         browser_runner::Prefill {
             data_dir: data,
@@ -1522,7 +1572,7 @@ async fn prefill_browser_draft(
             post_path: &post.0,
             approval_hash,
         },
-        key_files,
+        &store,
     )
     .await
 }
@@ -1530,17 +1580,12 @@ async fn prefill_browser_draft(
 #[cfg(unix)]
 async fn run_browser(
     request: browser_runner::Prefill<'_>,
-    key_files: &KeyFiles,
+    store: &credentials::Store,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use io::Write;
 
-    let store = open_business_store(request.data_dir)
-        .await?
-        .credential_database()
-        .open(key_files.load()?)
-        .await?;
     browser_runner::Runner::default()
-        .run(&store, &credentials::Actor::system(), request, |receipt| {
+        .run(store, &credentials::Actor::system(), request, |receipt| {
             let mut out = io::stdout().lock();
             serde_json::to_writer(&mut out, receipt)?;
             writeln!(out)?;
@@ -1630,22 +1675,19 @@ async fn linkedin_cli(
         image.path = directory.join(&image.path);
     }
     if let Some(hash) = flags.get("--approval-hash") {
+        let hash = text(hash)?;
         let mut linkedin = linkedin::LinkedIn::live()?;
         if let Some(version) = flags.get("--api-version") {
             linkedin = linkedin.with_version(text(version)?)?;
         }
-        let store = open_business_store(data)
-            .await?
-            .credential_database()
-            .open(key_files.load()?)
-            .await?;
+        let store = open_credential_store(data, key_files).await?;
         let receipt = linkedin
             .publish(
                 &store,
                 &credentials::Actor::system(),
                 credential,
                 &post,
-                text(hash)?,
+                hash,
             )
             .await?;
         println!("{}", serde_json::to_string_pretty(&receipt)?);
@@ -1732,6 +1774,7 @@ async fn x_cli(
     let flags = PublishPostFlags::parse(args)?;
     if let Some(campaign) = flags.campaign {
         let post_slug = text(flags.post)?;
+        let keys = flags.hash.map(|_| key_files.load()).transpose()?;
         let business = open_business_store(data).await?;
         let campaigns = business.campaign_store();
         let post = campaigns
@@ -1745,10 +1788,11 @@ async fn x_cli(
             )
             .await
             .map_err(|error| error.to_string())?;
-        let store = business
-            .credential_database()
-            .open(key_files.load()?)
-            .await?;
+        let keys = match keys {
+            Some(keys) => keys,
+            None => key_files.load()?,
+        };
+        let store = business.credential_database().open(keys).await?;
         let credential = campaigns_track::x_campaign_credential(&store, flags.credential)
             .await
             .map_err(|error| error.to_string())?;
@@ -1790,11 +1834,7 @@ async fn x_cli(
         image.path = directory.join(&image.path);
     }
     if let Some(hash) = flags.hash {
-        let store = open_business_store(data)
-            .await?
-            .credential_database()
-            .open(key_files.load()?)
-            .await?;
+        let store = open_credential_store(data, key_files).await?;
         let receipt = x::X::live()?
             .publish(
                 &store,
@@ -1827,11 +1867,12 @@ async fn bluesky_cli(
     }
     let (flags, campaign) = PublishPostFlags::bluesky(args)?;
     let post_slug = text(flags.post)?;
-    let business = if flags.hash.is_some() {
-        open_business_store(data).await?
+    let (business, approved) = if let Some(hash) = flags.hash {
+        let keys = key_files.load()?;
+        (open_business_store(data).await?, Some((hash, keys)))
     } else {
         let url = format!("sqlite://{}", data.join("kirzner.sqlite3").display());
-        BusinessStore::connect_readonly(&url).await?
+        (BusinessStore::connect_readonly(&url).await?, None)
     };
     let campaigns = business.campaign_store();
     let database = business.credential_database();
@@ -1848,7 +1889,7 @@ async fn bluesky_cli(
     let credential = campaigns_track::bluesky_campaign_credential(&database, flags.credential)
         .await
         .map_err(|error| error.to_string())?;
-    if let Some(hash) = flags.hash {
+    if let Some((hash, keys)) = approved {
         let receipt = campaigns
             .publish_bluesky(
                 &database,
@@ -1856,7 +1897,7 @@ async fn bluesky_cli(
                 &credential,
                 post,
                 hash,
-                || key_files.load(),
+                || Ok(keys),
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -1940,17 +1981,18 @@ async fn bluesky_external_reply_cli(
         _ => parent.clone(),
     };
     let reply = campaign::BlueskyReply { root, parent };
-    let business = if flags.hash.is_some() {
-        open_business_store(data).await?
+    let (business, approved) = if let Some(hash) = flags.hash {
+        let keys = key_files.load()?;
+        (open_business_store(data).await?, Some((hash, keys)))
     } else {
         let url = format!("sqlite://{}", data.join("kirzner.sqlite3").display());
-        BusinessStore::connect_readonly(&url).await?
+        (BusinessStore::connect_readonly(&url).await?, None)
     };
     let database = business.credential_database();
     let credential =
         campaigns_track::bluesky_campaign_credential(&database, flags.credential).await?;
     let hash = campaigns_track::bluesky_reply_approval_hash(&credential, &reply, flags.text)?;
-    if let Some(expected) = flags.hash {
+    if let Some((expected, keys)) = approved {
         let receipt = campaigns_track::publish_bluesky_reply(
             &database,
             &credentials::Actor::system(),
@@ -1958,7 +2000,7 @@ async fn bluesky_external_reply_cli(
             reply,
             flags.text,
             expected,
-            || key_files.load(),
+            || Ok(keys),
         )
         .await?;
         println!("{}", serde_json::to_string_pretty(&receipt)?);
