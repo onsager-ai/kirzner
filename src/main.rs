@@ -52,7 +52,7 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish linkedin --credential <id> --post <post.json> \
     [--approval-hash <sha256>] [--api-version <YYYYMM>]\n  \
     kirzner credentials import-x-app [--file <secret-file>]\n  \
-    kirzner credentials import-dev-key [--account-id <id>] < <private-key-file>\n  \
+    kirzner credentials import-dev-key [--account-id <id>] [--expected-username <name>] < <private-key-file>\n  \
     kirzner credentials import-browser-session --provider <juejin|zhihu|xiaohongshu|wechat_oa> \
     --account <id> [--file <storage-state.json>]\n  \
     kirzner browser prefill --platform <juejin|zhihu|xiaohongshu|wechat_oa> \
@@ -1138,10 +1138,14 @@ async fn import_dev_key(
 ) -> Result<(), Box<dyn std::error::Error>> {
     use credentials::Error;
 
-    let flags = flags_optional(args, &[], &["--account-id"])?;
+    let flags = flags_optional(args, &[], &["--account-id", "--expected-username"])?;
     let account_id = flags
         .get("--account-id")
         .map(|value| text(value)?.parse().map_err(|_| usage()))
+        .transpose()?;
+    let expected_username = flags
+        .get("--expected-username")
+        .map(|value| text(value))
         .transpose()?;
     let stdin = io::stdin();
     if stdin.is_terminal() {
@@ -1161,7 +1165,7 @@ async fn import_dev_key(
         .map_err(|_| Error::Invalid)?
         .trim_end_matches(['\r', '\n']);
     let keys = key_files.load()?;
-    let key = publish::VerifiedDevKey::verify(token, account_id).await?;
+    let key = publish::VerifiedDevKey::verify(token, account_id, expected_username).await?;
     let database = open_business_store(data)
         .await
         .map_err(|_| Error::Database)?

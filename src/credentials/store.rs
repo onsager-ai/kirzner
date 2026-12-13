@@ -399,7 +399,7 @@ impl Store {
 
     /// Install or rotate the DEV key for the verified account in the local owner CLI.
     pub async fn import_dev_key(&self, account_id: i64, token: &str) -> Result<Credential> {
-        let key = VerifiedDevKey::verify(token, Some(account_id)).await?;
+        let key = VerifiedDevKey::verify(token, Some(account_id), None).await?;
         self.save_dev_key(&key).await
     }
 

@@ -168,6 +168,9 @@ Kirzner gets the numeric account ID and username from one authenticated request
 to `https://dev.to/api/users/me`. It saves both with the key in the existing
 encrypted credential store and prints the verified username on success. Use
 `kirzner credentials list` to find the stored credential ID for publishing.
+If you already know the DEV username, add `--expected-username <name>`.
+The username must match exactly, including case, before Kirzner opens the
+workspace. On mismatch the command reports a generic credential target error.
 If you already know the numeric account ID, add `--account-id <approved-id>`
 to reject a key for a different account and get the credential metadata JSON
 on success.

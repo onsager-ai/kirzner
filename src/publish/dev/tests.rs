@@ -109,7 +109,7 @@ async fn dev_key_import_rejects_invalid_identity_and_mismatch() {
     ] {
         let fake = Fake::with([get(ME, document)]);
         assert!(matches!(
-            VerifiedDevKey::verify_with(&fake, TOKEN, None).await,
+            VerifiedDevKey::verify_with(&fake, TOKEN, None, None).await,
             Err(Error::ProviderUnavailable)
         ));
         fake.done();
@@ -120,14 +120,23 @@ async fn dev_key_import_rejects_invalid_identity_and_mismatch() {
         json!({"id": ACCOUNT, "username": "synthetic-author"}),
     )]);
     assert!(matches!(
-        VerifiedDevKey::verify_with(&fake, TOKEN, Some(ACCOUNT + 1)).await,
+        VerifiedDevKey::verify_with(&fake, TOKEN, Some(ACCOUNT + 1), Some("synthetic-author"))
+            .await,
         Err(Error::Target)
     ));
     fake.done();
 
+    let fake = Fake::with([get(
+        ME,
+        json!({"id": ACCOUNT, "username": "synthetic-author"}),
+    )]);
+    let result = VerifiedDevKey::verify_with(&fake, TOKEN, None, Some("Synthetic-author")).await;
+    assert!(matches!(result, Err(Error::Target)));
+    fake.done();
+
     let fake = Fake::with([]);
     assert!(matches!(
-        VerifiedDevKey::verify_with(&fake, "synthetic\nkey", None).await,
+        VerifiedDevKey::verify_with(&fake, "synthetic\nkey", None, None).await,
         Err(Error::Invalid)
     ));
 }
@@ -845,14 +854,16 @@ async fn encrypted_dev_credential_only_admits_its_bound_account() {
             .unwrap();
     }
 
-    for (expected_account, username, version) in [
-        (None, "synthetic-author", 2),
-        (Some(ACCOUNT), "renamed-author", 3),
+    for (expected_account, expected_username, username, version) in [
+        (None, None, "synthetic-author", 2),
+        (None, Some("renamed-author"), "renamed-author", 3),
+        (Some(ACCOUNT), Some("renamed-again"), "renamed-again", 4),
     ] {
         let fake = Fake::with([get(ME, json!({"id": ACCOUNT, "username": username}))]);
-        let verified = VerifiedDevKey::verify_with(&fake, TOKEN, expected_account)
-            .await
-            .unwrap();
+        let verified =
+            VerifiedDevKey::verify_with(&fake, TOKEN, expected_account, expected_username)
+                .await
+                .unwrap();
         fake.done();
         assert_eq!(verified.username(), username);
         let updated = store.save_dev_key(&verified).await.unwrap();

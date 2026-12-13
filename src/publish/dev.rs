@@ -453,14 +453,19 @@ pub struct VerifiedDevKey<'a> {
 }
 
 impl<'a> VerifiedDevKey<'a> {
-    pub async fn verify(token: &'a str, expected_account_id: Option<i64>) -> DevResult<Self> {
-        Self::verify_with(&live()?, token, expected_account_id).await
+    pub async fn verify(
+        token: &'a str,
+        expected_account_id: Option<i64>,
+        expected_username: Option<&str>,
+    ) -> DevResult<Self> {
+        Self::verify_with(&live()?, token, expected_account_id, expected_username).await
     }
 
     async fn verify_with(
         api: &impl Transport,
         token: &'a str,
         expected_account_id: Option<i64>,
+        expected_username: Option<&str>,
     ) -> DevResult<Self> {
         if !credentials::valid_dev_token(token) || expected_account_id.is_some_and(|id| id <= 0) {
             return Err(Error::Invalid);
@@ -476,12 +481,14 @@ impl<'a> VerifiedDevKey<'a> {
         let username = account["username"]
             .as_str()
             .filter(|username| credentials::valid_dev_username(username, token))
-            .ok_or(Error::ProviderUnavailable)?
-            .to_owned();
+            .ok_or(Error::ProviderUnavailable)?;
+        if expected_username.is_some_and(|expected| expected != username) {
+            return Err(Error::Target);
+        }
         Ok(Self {
             account_id,
             token,
-            username,
+            username: username.to_owned(),
         })
     }
 
