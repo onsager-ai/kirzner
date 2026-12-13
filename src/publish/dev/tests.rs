@@ -94,6 +94,44 @@ fn owner() -> Expected {
     get(ME, json!({"id": ACCOUNT}))
 }
 
+#[tokio::test]
+async fn dev_key_import_rejects_invalid_identity_and_mismatch() {
+    for document in [
+        json!({"username": "synthetic-author"}),
+        json!({"id": 0, "username": "synthetic-author"}),
+        json!({"id": -1, "username": "synthetic-author"}),
+        json!({"id": "42", "username": "synthetic-author"}),
+        json!({"id": 42.0, "username": "synthetic-author"}),
+        json!({"id": ACCOUNT}),
+        json!({"id": ACCOUNT, "username": ""}),
+        json!({"id": ACCOUNT, "username": "synthetic\nname"}),
+        json!({"id": ACCOUNT, "username": TOKEN}),
+    ] {
+        let fake = Fake::with([get(ME, document)]);
+        assert!(matches!(
+            VerifiedDevKey::verify_with(&fake, TOKEN, None).await,
+            Err(Error::ProviderUnavailable)
+        ));
+        fake.done();
+    }
+
+    let fake = Fake::with([get(
+        ME,
+        json!({"id": ACCOUNT, "username": "synthetic-author"}),
+    )]);
+    assert!(matches!(
+        VerifiedDevKey::verify_with(&fake, TOKEN, Some(ACCOUNT + 1)).await,
+        Err(Error::Target)
+    ));
+    fake.done();
+
+    let fake = Fake::with([]);
+    assert!(matches!(
+        VerifiedDevKey::verify_with(&fake, "synthetic\nkey", None).await,
+        Err(Error::Invalid)
+    ));
+}
+
 fn creation(native_disclosure: &str) -> Value {
     json!({
         "type_of": "article",
@@ -759,7 +797,7 @@ async fn ambiguous_public_write_and_wrong_public_owner_hold_without_resending() 
 #[tokio::test]
 async fn encrypted_dev_credential_only_admits_its_bound_account() {
     use crate::credentials::{
-        Payload,
+        Payload, Provider,
         crypto::MasterKey,
         providers::{Verification, VerifiedIdentity},
     };
@@ -775,10 +813,11 @@ async fn encrypted_dev_credential_only_admits_its_bound_account() {
     let credential = store
         .create(
             &owner,
-            &Payload::Dev {
-                account_id: ACCOUNT,
-                token: TOKEN.into(),
-            },
+            &Payload::parse(
+                Provider::Dev,
+                br#"{"account_id":42,"token":"synthetic-key"}"#,
+            )
+            .unwrap(),
             &Verification {
                 identity: VerifiedIdentity::Dev {
                     account: ACCOUNT.to_string(),
@@ -802,6 +841,35 @@ async fn encrypted_dev_credential_only_admits_its_bound_account() {
                 assert_eq!(token, TOKEN);
                 Ok(())
             })
+            .await
+            .unwrap();
+    }
+
+    for (expected_account, username, version) in [
+        (None, "synthetic-author", 2),
+        (Some(ACCOUNT), "renamed-author", 3),
+    ] {
+        let fake = Fake::with([get(ME, json!({"id": ACCOUNT, "username": username}))]);
+        let verified = VerifiedDevKey::verify_with(&fake, TOKEN, expected_account)
+            .await
+            .unwrap();
+        fake.done();
+        assert_eq!(verified.username(), username);
+        let updated = store.save_dev_key(&verified).await.unwrap();
+        assert_eq!(updated.id, credential.id);
+        assert_eq!(updated.account_label, ACCOUNT.to_string());
+        assert_eq!(updated.current_version, Some(version));
+        store
+            .use_dev_draft(
+                &owner,
+                &updated.id,
+                ACCOUNT,
+                TargetAction::DevDeliver,
+                async |token| {
+                    assert_eq!(token, TOKEN);
+                    Ok(())
+                },
+            )
             .await
             .unwrap();
     }

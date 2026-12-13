@@ -197,6 +197,10 @@ of the JSON file and repeat `--image <path>` for each image in upload order.
 
 ## Publish a blog article on DEV
 
+Import a DEV key through private stdin with
+`kirzner credentials import-dev-key`. The command prints the verified DEV
+username.
+
 Review the exact DEV delivery offline and approve it once. At the approved UTC
 time, Kirzner creates an unpublished draft and publishes the same version by
 its verified DEV ID. The approval binds the destination, account, payload,

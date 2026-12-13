@@ -8,6 +8,7 @@ use super::{
     providers::{Verification, VerifiedIdentity, Verifier},
     timestamp, valid_actor_id,
 };
+use crate::publish::dev::VerifiedDevKey;
 use crypto::{ALGORITHM, Keys, MasterKey, PRODUCT, aad, uuid, valid_id};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
@@ -398,11 +399,23 @@ impl Store {
 
     /// Install or rotate the DEV key for the verified account in the local owner CLI.
     pub async fn import_dev_key(&self, account_id: i64, token: &str) -> Result<Credential> {
+        let key = VerifiedDevKey::verify(token, Some(account_id)).await?;
+        self.save_dev_key(&key).await
+    }
+
+    /// Install or rotate a DEV key after DEV has verified its identity.
+    pub async fn save_dev_key(&self, key: &VerifiedDevKey<'_>) -> Result<Credential> {
         let payload = Payload::Dev {
-            account_id,
-            token: token.to_owned(),
+            account_id: key.account_id,
+            token: key.token.to_owned(),
+            username: Some(key.username().to_owned()),
         };
-        let verified = super::providers::LiveVerifier.verify(&payload).await?;
+        let verified = Verification {
+            identity: VerifiedIdentity::Dev {
+                account: key.account_id.to_string(),
+            },
+            expires_at: None,
+        };
         self.save_bound_credential(&Actor::system(), &payload, &verified, None)
             .await
     }
