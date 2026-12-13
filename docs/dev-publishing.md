@@ -1,7 +1,8 @@
 # Publish a blog article on DEV
 
-Use this flow for one personal DEV article with an exact canonical URL on
-`https://marvinzhang.dev/blog/`. Prepare the UTF-8 Markdown body, title, numeric
+Use this flow for one personal DEV article with an exact canonical URL under
+`https://marvinzhang.dev/blog/` or `https://www.marvinzhang.dev/blog/`.
+Prepare the UTF-8 Markdown body, title, numeric
 DEV account ID, local article version and up to four distinct lowercase
 alphanumeric tags. Review the Markdown as it will appear on DEV. Kirzner sends
 the original bytes and rejects a leading `---` delimiter, including after a BOM or
@@ -22,7 +23,65 @@ Choose disclosure explicitly for each article.
   AI-assisted promotional posts.
   [DEV disclosure and community guidance](https://dev.to/llms.txt) · [Forem enum and badge predicate](https://github.com/forem/forem/blob/3e573ce76a5a3f3dd42b7b5b2420ee66c36c78fc/app/models/concerns/ai_disclosable.rb)
 
-## Preview and create an unpublished draft
+## Review once and deliver at the approved time
+
+This example uses synthetic values. Preview runs offline and shows both exact
+requests, the DEV destination and account, the article version, explicit
+disclosure, the Kirzner-only writer policy and the UTC dispatch window.
+The approval covers one unpublished draft creation and publication of the
+same version via its verified creation ID. It authorizes no replies.
+
+```sh
+kirzner publish preview-dev-delivery --account-id 12345 --version 7 \
+  --canonical-url https://www.marvinzhang.dev/blog/synthetic-example \
+  --title 'A synthetic example' --markdown article-body.md \
+  --tags rust,opensource --disclosure none \
+  --dispatch-at 2031-05-07T08:00:00Z
+```
+
+After the owner approves the preview, invoke the following command at the
+reviewed UTC time with that preview's `approval_sha256`. Keep the reviewed
+input file and flags pinned for the executor.
+
+```sh
+kirzner publish deliver-dev --account-id 12345 --version 7 \
+  --canonical-url https://www.marvinzhang.dev/blog/synthetic-example \
+  --title 'A synthetic example' --markdown article-body.md \
+  --tags rust,opensource --disclosure none \
+  --dispatch-at 2031-05-07T08:00:00Z --writer-policy kirzner-only \
+  --credential <id> --approval-hash <approved-sha256>
+```
+
+An external scheduler can invoke the same command. The executor must take the
+digest from an explicit owner approval. The digest identifies the reviewed
+request. The executor owns scheduling and authenticates the owner approval
+through its own approval interface.
+
+Both write requests must start at or after the reviewed time and before the
+two-hour window ends. Verification and any immediate rollback can finish
+after the window. A changed payload, version, account, canonical URL or
+dispatch time requires a fresh review and approval. An existing claim on the
+same account and canonical URL holds the article, including a claim from
+the draft-only flow.
+
+Kirzner checks the credential against the approved DEV account, then reserves
+creation before sending the draft. It can resume within the window when it
+has saved the exact creation receipt and can still verify the draft is
+unpublished. It checks the account and current unpublished fields again
+before reserving and sending publication. If the last local deadline check
+stops a write before it is sent, Kirzner releases that write's claim. A fresh
+approval can then create the draft if creation never started, or publish the
+same confirmed scheduled draft if its approved article fields and version are
+unchanged. An ambiguous write stays held. Check DEV before taking further
+action on an uncertain result.
+
+If the command's output was lost, rerun `deliver-dev` with the same reviewed
+inputs and digest. After expiration, it reads the durable result from the
+local workspace without opening the credential or contacting DEV. It
+reports an unknown status for a claimed write whose result could not be
+established. The command exits successfully only for a verified public result.
+
+## Create an unpublished draft only
 
 The examples use synthetic values. Preview runs offline and includes the exact
 proposed JSON, destination, account, version and explicit disclosure choice.
@@ -53,12 +112,12 @@ list data cannot establish that receipt. Review DEV yourself before taking
 further action. The API's draft list is paginated and Kirzner checks its first
 page. A missing result always requires operator review.
 
-## Approve publication separately
+## Publish a previously reviewed standalone draft
 
-Edit a draft created by Kirzner only through Kirzner. Leave the DEV editor and
-other integrations untouched while using this workflow. DEV exposes no draft
-revision precondition. This release publishes the exact version Kirzner created.
-Review the draft and approve its public update separately.
+Standalone drafts have their own creation approval. To publish an existing
+standalone draft, review that draft and approve its public update using the
+commands below. Scheduled delivery approvals use only the draft created under
+the same approval.
 
 ```sh
 kirzner publish preview-dev-publication --draft-id 67890 --account-id 12345 \
@@ -70,7 +129,13 @@ kirzner publish preview-dev-publication --draft-id 67890 --account-id 12345 \
 For publication, change the subcommand to `publish-dev-draft` and add
 `--credential <id> --approval-hash <approval_sha256> --writer-policy kirzner-only`.
 The digest covers the exact public request, version, draft ID, account, origin
-and disclosure. Before the update, Kirzner compares the authenticated draft
+and disclosure.
+
+## Verification and rollback
+
+For either publication route, edit the draft only through Kirzner. Leave the
+DEV editor and other integrations untouched. DEV exposes no draft revision
+precondition. Before the update, Kirzner compares the authenticated draft
 with the review and prints differing fields if it detects a change. When DEV
 omits the draft's native disclosure, Kirzner uses the matching creation receipt
 and sends the explicitly approved enum in the same `PUT` as the reviewed fields.

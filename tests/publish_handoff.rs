@@ -43,6 +43,190 @@ fn source(dir: &Path, article: &str) -> PathBuf {
 }
 
 #[test]
+fn dev_delivery_previews_offline_and_rejects_other_actions() {
+    let dir = TestDirectory::new();
+    let body = "# Synthetic DEV article\r\n";
+    let markdown = source(&dir.0, body);
+    let data = dir.0.join("unused-data");
+    let canonical = "https://www.marvinzhang.dev/blog/synthetic-dev-article";
+    let args = [
+        "--account-id",
+        "12345",
+        "--version",
+        "7",
+        "--canonical-url",
+        canonical,
+        "--title",
+        "Synthetic article",
+        "--markdown",
+        markdown.to_str().unwrap(),
+        "--disclosure",
+        "none",
+        "--dispatch-at",
+        "2031-05-07T08:00:00Z",
+    ];
+    let command = |verb: &str| {
+        let mut command = Process::new(env!("CARGO_BIN_EXE_kirzner"));
+        command
+            .env("KIRZNER_DATA_DIR", &data)
+            .args(["publish", verb])
+            .args(args);
+        command
+    };
+    let output = command("preview-dev-delivery").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let preview: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(preview["status"], "offline_delivery_preview");
+    assert_eq!(preview["review"]["dispatch_at"], "2031-05-07T08:00:00Z");
+    assert_eq!(preview["review"]["dispatch_before"], "2031-05-07T10:00:00Z");
+    for (operation, published) in [("create", false), ("publish", true)] {
+        let article = &preview["review"][operation]["payload"]["article"];
+        assert_eq!(article["body_markdown"], body);
+        assert_eq!(article["canonical_url"], canonical);
+        assert_eq!(article["published"], published);
+    }
+    let approved_hash = preview["approval_sha256"].as_str().unwrap();
+    for refused in [["--draft-id", "42"], ["--reply-to", "42"]] {
+        let output = command("deliver-dev")
+            .args([
+                "--approval-hash",
+                approved_hash,
+                "--credential",
+                "synthetic",
+            ])
+            .args(["--writer-policy", "kirzner-only"])
+            .args(refused)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+    }
+    assert!(!data.exists());
+}
+
+#[tokio::test]
+async fn expired_dev_delivery_recovers_saved_stdout_without_keys_or_migration() {
+    let dir = TestDirectory::new();
+    let markdown = source(&dir.0, "Synthetic Markdown");
+    let canonical = "https://www.marvinzhang.dev/blog/synthetic-recovery";
+    let url = format!("sqlite://{}", dir.0.join("kirzner.sqlite3").display());
+    BusinessStore::connect(&url).await.unwrap();
+    let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
+    let command = |verb: &str, version: &str| {
+        let mut command = Process::new(env!("CARGO_BIN_EXE_kirzner"));
+        command
+            .env("KIRZNER_DATA_DIR", &dir.0)
+            .arg("--master-key-file")
+            .arg(dir.0.join("missing-key"))
+            .args([
+                "publish",
+                verb,
+                "--account-id",
+                "12345",
+                "--version",
+                version,
+                "--canonical-url",
+                canonical,
+                "--title",
+                "Synthetic article",
+                "--markdown",
+                markdown.to_str().unwrap(),
+                "--disclosure",
+                "none",
+                "--dispatch-at",
+                "2000-01-01T00:00:00Z",
+            ]);
+        command
+    };
+    let preview = command("preview-dev-delivery", "7").output().unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let hash = preview["approval_sha256"].as_str().unwrap();
+    let saved = serde_json::json!({
+        "status": "public",
+        "article_id": 83,
+        "account_id": 12345,
+        "approval_sha256": hash,
+        "verified_at": "2000-01-01T00:01:00Z",
+        "native_disclosure": "no_ai",
+        "draft_disclosure_read": false,
+    });
+    // Simulate a previous binary writing its receipt before stdout was lost.
+    sqlx::raw_sql(
+        "ALTER TABLE dev_draft_claims DROP COLUMN delivery_content_sha256;
+         ALTER TABLE dev_publication_claims DROP COLUMN draft_approval_sha256;
+         DELETE FROM _sqlx_migrations WHERE version = 11;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO dev_draft_claims (account_id, canonical_url, review_sha256, native_id, confirmed_at)
+         VALUES (12345, ?, ?, 83, '2000-01-01T00:00:30Z')",
+    )
+    .bind(canonical).bind(hash).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO dev_publication_claims (native_id, account_id, approval_sha256, outcome_json)
+         VALUES (83, 12345, ?, ?)",
+    )
+    .bind(hash)
+    .bind(saved.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let deliver = |version: &str, digest: &str| {
+        command("deliver-dev", version)
+            .args([
+                "--writer-policy",
+                "kirzner-only",
+                "--credential",
+                "synthetic",
+                "--approval-hash",
+                digest,
+            ])
+            .output()
+            .unwrap()
+    };
+    let recovered = deliver("7", hash);
+    assert!(recovered.status.success(), "{recovered:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&recovered.stdout).unwrap(),
+        saved
+    );
+    let migrated: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version = 11")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(migrated, 0);
+
+    for invalid in [deliver("8", hash), deliver("7", "tampered")] {
+        assert!(!invalid.status.success(), "{invalid:?}");
+        assert!(invalid.stdout.is_empty(), "{invalid:?}");
+        assert!(
+            String::from_utf8_lossy(&invalid.stderr).contains("does not match"),
+            "{invalid:?}"
+        );
+    }
+
+    for (field, value) in [
+        ("article_id", 84.into()),
+        ("account_id", 12346.into()),
+        ("approval_sha256", "tampered".into()),
+    ] {
+        let mut corrupt = saved.clone();
+        corrupt[field] = value;
+        sqlx::query("UPDATE dev_publication_claims SET outcome_json = ?")
+            .bind(corrupt.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let refused = deliver("7", hash);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "{refused:?}");
+    }
+}
+
+#[test]
 fn dev_draft_preview_preserves_exact_inputs_and_never_opens_the_store() {
     let dir = TestDirectory::new();
     let body = "# Synthetic DEV article\r\n\r\nExact Markdown bytes.\r\n";

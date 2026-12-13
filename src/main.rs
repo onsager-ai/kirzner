@@ -65,6 +65,11 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner publish x --campaign <slug> --post <post-slug> [--credential <id>] \
     [--allow-draft] [--allow-held] [--reply-to <tweet-id>] [--approval-hash <sha256>]\n  \
     kirzner publish approved-x-article <handoff.json> <trust.json> <member.json> <state-dir>\n  \
+    kirzner publish preview-dev-delivery --account-id <id> --version <n> --canonical-url <url> \
+    --title <title> --markdown <path> --disclosure <none|some_ai> [--tags <csv>] \
+    --dispatch-at <UTC-RFC3339>\n  \
+    kirzner publish deliver-dev <same review flags> --credential <id> \
+    --approval-hash <delivery-sha256> --writer-policy kirzner-only\n  \
     kirzner publish preview-dev-draft --account-id <id> --version <n> --canonical-url <url> \
     --title <title> --markdown <path> --disclosure <none|some_ai> [--tags <csv>]\n  \
     kirzner publish <create-dev-draft|reconcile-dev-draft> --account-id <id> --version <n> \
@@ -659,11 +664,16 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     | "reconcile-dev-draft"
                     | "preview-dev-publication"
                     | "publish-dev-draft"
+                    | "preview-dev-delivery"
+                    | "deliver-dev"
             )
         )
     {
         let public = command == "preview-dev-publication" || command == "publish-dev-draft";
-        let preview_only = command == "preview-dev-draft" || command == "preview-dev-publication";
+        let delivery = command == "preview-dev-delivery" || command == "deliver-dev";
+        let preview_only = command
+            .to_str()
+            .is_some_and(|command| command.starts_with("preview-"));
         let mut required = vec![
             "--account-id",
             "--version",
@@ -675,9 +685,12 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         if public {
             required.push("--draft-id");
         }
+        if delivery {
+            required.push("--dispatch-at");
+        }
         if !preview_only {
             required.extend(["--credential", "--approval-hash"]);
-            if public {
+            if public || delivery {
                 required.push("--writer-policy");
             }
         }
@@ -706,27 +719,62 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             &tags,
             disclosure,
         )?;
-        if public {
-            let draft_id = text(options["--draft-id"])?.parse().map_err(|_| usage())?;
-            let publication = publish::DevPublication::new(&review, draft_id)?;
-            if preview_only {
-                println!("{}", serde_json::to_string_pretty(&publication.preview()?)?);
-                return Ok(ExitCode::SUCCESS);
-            }
-            if text(options["--writer-policy"])? != "kirzner-only" {
+        if public || delivery {
+            if !preview_only && text(options["--writer-policy"])? != "kirzner-only" {
                 return Err(usage().into());
             }
-            let outcome = publication
-                .publish(
-                    &open_business_store(&data).await?,
-                    key_files.load()?,
-                    text(options["--credential"])?,
-                    text(options["--approval-hash"])?,
-                    |alert| {
-                        let _ = writeln!(io::stderr(), "DEV article {draft_id}: {alert}");
-                    },
-                )
-                .await?;
+            let alert_operator = |draft_id, alert: &str| {
+                let _ = writeln!(io::stderr(), "DEV article {draft_id}: {alert}");
+            };
+            let outcome = if delivery {
+                let dispatch_at = text(options["--dispatch-at"])?;
+                if !dispatch_at.ends_with('Z') {
+                    return Err(usage().into());
+                }
+                let dispatch_at = time::OffsetDateTime::parse(
+                    dispatch_at,
+                    &time::format_description::well_known::Rfc3339,
+                )?;
+                let final_review = publish::DevDelivery::new(&review, dispatch_at)?;
+                if preview_only {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&final_review.preview()?)?
+                    );
+                    return Ok(ExitCode::SUCCESS);
+                }
+                let store = if final_review.dispatch_expired() {
+                    let url = format!("sqlite://{}", data.join("kirzner.sqlite3").display());
+                    BusinessStore::connect_readonly(&url).await?
+                } else {
+                    open_business_store(&data).await?
+                };
+                final_review
+                    .deliver(
+                        &store,
+                        || key_files.load(),
+                        text(options["--credential"])?,
+                        text(options["--approval-hash"])?,
+                        alert_operator,
+                    )
+                    .await?
+            } else {
+                let draft_id = text(options["--draft-id"])?.parse().map_err(|_| usage())?;
+                let publication = publish::DevPublication::new(&review, draft_id)?;
+                if preview_only {
+                    println!("{}", serde_json::to_string_pretty(&publication.preview()?)?);
+                    return Ok(ExitCode::SUCCESS);
+                }
+                publication
+                    .publish(
+                        &open_business_store(&data).await?,
+                        key_files.load()?,
+                        text(options["--credential"])?,
+                        text(options["--approval-hash"])?,
+                        |alert| alert_operator(draft_id, alert),
+                    )
+                    .await?
+            };
             println!("{}", serde_json::to_string_pretty(&outcome)?);
             return Ok(
                 if matches!(outcome, publish::DevPublicationOutcome::Public { .. }) {

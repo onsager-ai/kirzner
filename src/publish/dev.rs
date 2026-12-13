@@ -1,4 +1,6 @@
+mod delivery;
 mod publication;
+pub use delivery::DevDelivery;
 pub use publication::{DevPublication, DevPublicationOutcome};
 
 use super::{Result, invalid, sha256};
@@ -7,6 +9,7 @@ use crate::{
     campaign::{bounded_body, provider_client},
     credentials::{self, Actor, Error, TargetAction, crypto::Keys, providers::check_status},
 };
+use delivery::DevApproval;
 use reqwest::{Client, Method, Request, StatusCode, header::HeaderValue};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -58,7 +61,7 @@ impl<'a> DevDraftReview<'a> {
         }
         if !valid_canonical_url(canonical_url) {
             return Err(invalid(
-                "DEV canonical URL must be the exact HTTPS marvinzhang.dev blog entry URL",
+                "DEV canonical URL must be the exact HTTPS marvinzhang.dev or www.marvinzhang.dev blog entry URL",
             ));
         }
         if title.trim().is_empty() || title.chars().any(char::is_control) {
@@ -108,8 +111,14 @@ impl<'a> DevDraftReview<'a> {
             "account_id": self.account_id,
             "version": self.version,
             "disclosure": self.disclosure,
-            "payload": {"article": self.article}
+            "payload": self.payload(false)
         })
+    }
+
+    fn payload(&self, published: bool) -> Value {
+        let mut article = self.article.clone();
+        article["published"] = json!(published);
+        json!({"article": article})
     }
 
     /// The digest identifies the reviewed inputs. Passing it to the owner CLI
@@ -169,6 +178,7 @@ fn valid_canonical_url(input: &str) -> bool {
         url.as_str() == input
             && input
                 .strip_prefix("https://marvinzhang.dev/blog/")
+                .or_else(|| input.strip_prefix("https://www.marvinzhang.dev/blog/"))
                 .is_some_and(|path| !path.trim_matches('/').is_empty())
             && url.query().is_none()
             && url.fragment().is_none()
@@ -238,6 +248,29 @@ struct Claim {
     review_sha256: String,
     native_id: Option<i64>,
     confirmed_at: Option<String>,
+    #[sqlx(default)]
+    delivery_content_sha256: Option<String>,
+}
+
+impl Claim {
+    fn matches(&self, digest: &str, delivery_content: Option<&str>) -> bool {
+        self.review_sha256 == digest
+            || (self.confirmed_at.is_some()
+                && delivery_content.is_some()
+                && self.delivery_content_sha256.as_deref() == delivery_content)
+    }
+}
+
+async fn draft_claim(pool: &SqlitePool, review: &DevDraftReview<'_>) -> DevResult<Option<Claim>> {
+    // Read-only recovery also works on workspaces created before the optional
+    // scheduled content binding was added.
+    Ok(
+        sqlx::query_as("SELECT * FROM dev_draft_claims WHERE account_id = ? AND canonical_url = ?")
+            .bind(review.account_id)
+            .bind(review.canonical_url)
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 async fn execute(
@@ -248,16 +281,29 @@ async fn execute(
     digest: &str,
     mode: DevDraftMode,
 ) -> DevResult<DevDraftOutcome> {
-    let claim: Option<Claim> = sqlx::query_as(
-        "SELECT review_sha256, native_id, confirmed_at FROM dev_draft_claims
-         WHERE account_id = ? AND canonical_url = ?",
+    execute_approved(
+        pool,
+        api,
+        token,
+        review,
+        DevApproval::standalone(digest),
+        mode,
     )
-    .bind(review.account_id)
-    .bind(review.canonical_url)
-    .fetch_optional(pool)
-    .await?;
+    .await
+}
+
+async fn execute_approved(
+    pool: &SqlitePool,
+    api: &impl Transport,
+    token: &str,
+    review: &DevDraftReview<'_>,
+    approval: DevApproval<'_>,
+    mode: DevDraftMode,
+) -> DevResult<DevDraftOutcome> {
+    let digest = approval.digest;
+    let claim = draft_claim(pool, review).await?;
     let (draft_id, confirmed_at) = if let Some(claim) = claim {
-        if claim.review_sha256 != digest {
+        if !claim.matches(digest, approval.delivery_content) {
             return Err(Error::DevDraftHeld);
         }
         let id = claim.native_id.ok_or(Error::DevDraftUnknown)?;
@@ -273,41 +319,66 @@ async fn execute(
             return Err(Error::NotFound);
         }
         authenticate(api, token, review.account_id).await?;
+        let request = build_request(
+            Some(token),
+            Method::POST,
+            ARTICLES,
+            Some(&review.payload(false)),
+        )?;
+        approval.check_window()?;
         // Committed before dispatch. Under a race only the inserting caller
         // can send, and a crash or ambiguous result never releases the claim.
         let inserted = sqlx::query(
-            "INSERT INTO dev_draft_claims (account_id, canonical_url, review_sha256)
-             VALUES (?, ?, ?) ON CONFLICT (account_id, canonical_url) DO NOTHING",
+            "INSERT INTO dev_draft_claims
+                (account_id, canonical_url, review_sha256, delivery_content_sha256)
+             VALUES (?, ?, ?, ?) ON CONFLICT (account_id, canonical_url) DO NOTHING",
         )
         .bind(review.account_id)
         .bind(review.canonical_url)
         .bind(digest)
+        .bind(approval.delivery_content)
         .execute(pool)
         .await?;
         if inserted.rows_affected() != 1 {
             return Err(Error::DevDraftUnknown);
         }
-        let payload = json!({"article": review.article});
-        let article = request(
-            api,
-            Some(token),
-            Method::POST,
-            ARTICLES,
-            Some(&payload),
-            StatusCode::CREATED,
-        )
-        .await
-        .map_err(|_| Error::DevDraftUnknown)?;
+        if let Err(error) = approval.check_window() {
+            // Only the caller that inserted this claim can reach here, and
+            // it has not handed the request to transport.
+            sqlx::query(
+                "DELETE FROM dev_draft_claims
+                 WHERE account_id = ? AND canonical_url = ? AND review_sha256 = ?
+                   AND delivery_content_sha256 IS ?
+                   AND native_id IS NULL AND confirmed_at IS NULL",
+            )
+            .bind(review.account_id)
+            .bind(review.canonical_url)
+            .bind(digest)
+            .bind(approval.delivery_content)
+            .execute(pool)
+            .await?;
+            return Err(error);
+        }
+        let article = send_request(api, request, StatusCode::CREATED)
+            .await
+            .map_err(|_| Error::DevDraftUnknown)?;
         let id = review.creation_id(&article).ok_or(Error::DevDraftUnknown)?;
-        sqlx::query(
-            "UPDATE dev_draft_claims SET native_id = ? WHERE account_id = ? AND canonical_url = ?",
+        let receipt = sqlx::query(
+            "UPDATE dev_draft_claims SET native_id = ?
+             WHERE account_id = ? AND canonical_url = ? AND review_sha256 = ?
+               AND NOT EXISTS (SELECT 1 FROM dev_draft_claims WHERE native_id = ?)",
         )
         .bind(id)
         .bind(review.account_id)
         .bind(review.canonical_url)
+        .bind(digest)
+        .bind(id)
         .execute(pool)
         .await
         .map_err(|_| Error::DevDraftUnknown)?;
+        if receipt.rows_affected() != 1 {
+            return Err(Error::DevDraftUnknown);
+        }
         let at = confirm(pool, api, token, review, id).await?;
         (id, at)
     };
@@ -416,6 +487,16 @@ async fn request(
     payload: Option<&Value>,
     expected_status: StatusCode,
 ) -> DevResult<Value> {
+    let request = build_request(token, method, endpoint, payload)?;
+    send_request(api, request, expected_status).await
+}
+
+fn build_request(
+    token: Option<&str>,
+    method: Method,
+    endpoint: &str,
+    payload: Option<&Value>,
+) -> DevResult<Request> {
     let mut request = Request::new(method, Url::parse(endpoint).expect("fixed DEV endpoint"));
     if let Some(token) = token {
         let mut key = HeaderValue::from_str(token).map_err(|_| Error::Invalid)?;
@@ -441,6 +522,14 @@ async fn request(
                 .into(),
         );
     }
+    Ok(request)
+}
+
+async fn send_request(
+    api: &impl Transport,
+    request: Request,
+    expected_status: StatusCode,
+) -> DevResult<Value> {
     let (status, document) = api.send(request).await?;
     if status != expected_status {
         check_status(status)?;
