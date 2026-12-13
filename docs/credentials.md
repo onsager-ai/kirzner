@@ -463,34 +463,77 @@ publishing against another supported version.
 
 ### X Pay-Per-Use
 
-Register this exact redirect URI with the X confidential OAuth app and include
-its origin in the serving instance's `KIRZNER_ALLOWED_ORIGINS`.
+#### Before connecting X
+
+The Premium long-post option first appears in source revision
+[`888bc765`](https://github.com/onsager-ai/kirzner/commit/888bc765cd92b572ac8ac3e023e9089a26510655)
+(PR #310, 2026-12-09). Use that revision or a later build. The earlier X
+publisher supports the standard 280-weighted-character limit; it does not
+enable the Premium limit or request the `media` OAuth scope. No tagged release
+in this repository contains `888bc765` yet, so an older release binary is not
+sufficient.
+
+In the X Developer portal, use a project with Pay-Per-Use API access and an
+OAuth 2.0 **confidential client** configured as a Web App. Enable user
+authentication with Read and Write app permissions. Add the exact callback
+below to the app's callback/redirect URL allowlist. Do not create a public
+client or use app-only bearer credentials: publishing uses a member grant.
+Review X's current per-endpoint prices and confirm that the project's payment
+method and available credits cover a media-free post before authorizing it.
+Kirzner does not query the Developer portal, estimate charges, or check the
+credit balance; this check is manual and must be repeated if X changes its
+prices or the project changes.
+
+Configure exactly one callback source on the Kirzner instance. An explicit
+`KIRZNER_X_REDIRECT_URI` takes precedence; otherwise Kirzner appends the fixed
+path to `KIRZNER_PUBLIC_BASE_URL` after removing its trailing slash. The
+result must be HTTPS, have no query or fragment, and use that exact path.
+For example, if the configured origin is `https://kirzner.example`, register:
 
 ```text
-https://<configured-origin>/api/credentials/oauth/x/callback
+https://kirzner.example/api/credentials/oauth/x/callback
 ```
 
-Pipe JSON with `client_id` and `client_secret` to
-`kirzner credentials import-x-app`, or pass a transient secret-delivery file
-with `--file <secret-file>`. Use the serving instance's `KIRZNER_DATA_DIR`
-and credential master key. Reimporting replaces the encrypted app version and
-invalidates pending authorizations.
+The callback origin must also be allowed by the serving instance's
+`KIRZNER_ALLOWED_ORIGINS`. Import the app's client ID and client secret on the
+same host, using the same `KIRZNER_DATA_DIR` and credential master key as the
+server. Supply JSON through standard input or a private transient file with
+`kirzner credentials import-x-app [--file <secret-file>]`; do not put the
+secret in shell arguments, shell history, or environment variables. Restrict a
+file to its owner (`umask 077` before creating it), remove it after import, and
+retain only the encrypted credential in Kirzner. Reimporting replaces the
+encrypted app version and invalidates pending authorizations.
 
-From the browser on the redirect origin, send an owner bearer-authenticated
-POST to `/api/credentials/oauth/x/start`. Open its `authorize_url` in the
-same browser within ten minutes. The callback verifies the browser cookie
-before consuming authorization state, uses PKCE S256, and verifies the X user
-ID before saving an encrypted member credential. The response is
-`{"status":"connected"}`. Get the `x:<id>` member credential ID with
-`kirzner credentials list`. Kirzner refreshes the member token through
-encrypted version replacement when it expires or has five minutes or less
-remaining.
+The import payload contains `client_id` and `client_secret`; it does not contain
+the callback URL. The callback must match between the portal and the instance
+configuration. The X OAuth app permission must allow Read and Write; each
+member grant requests `tweet.read tweet.write users.read media offline.access`.
+If the `media` scope was added after connecting the account, reconnect it to
+grant that scope.
 
-New X authorizations request the `media` scope for media uploads. If you
-connected X before this scope was added, reconnect the account to grant it.
+From a browser on the callback origin, send an owner-authenticated POST to
+`/api/credentials/oauth/x/start` and open its returned `authorize_url` in that
+same browser within ten minutes. Review and grant the requested scopes as the
+intended account. The callback binds to that browser, consumes single-use
+authorization state, uses PKCE S256, and verifies the returned X user ID
+before saving an encrypted member credential. Confirm `{"status":"connected"}`
+and use `kirzner credentials list` to identify the member credential. The
+credential list does not expose token values. Kirzner refreshes the encrypted
+member token when it expires or has five minutes or less remaining.
 
-Prepare a JSON document with ordered `posts` and an optional
-`reply_to_tweet_id` for the first post. Each post has `text` and optional
+Before using the Premium option, confirm in X that this exact member account
+has an active Premium entitlement that allows long posts. Kirzner can check
+the local weighted length and the explicit `long_post` opt-in, but X remains
+the authority on account eligibility and can reject a post at submission.
+Premium is not needed for a post within the standard 280-character limit.
+
+For one text-only post using the Premium limit, prepare a JSON document with one item
+in `posts`, `long_post: true`, no `images`, and text longer than 280 but no
+more than 25,000 weighted characters. Put the hook first and the URL at the
+very end of the text, with no trailing punctuation or text. This is one post,
+not a thread. The URL is counted conservatively; Kirzner does not credit X's
+shortened-URL weighting. The publication format accepts ordered `posts` and
+an optional `reply_to_tweet_id` for the first post. Each post has `text` and optional
 `images`, each with a `path` relative to the document and a non-empty
 `alt` of up to 1,000 characters. A post may attach up to four PNG, JPEG,
 or WebP images of up to 5 MiB each. The default limit is 280 weighted
@@ -506,15 +549,30 @@ kirzner publish x --credential <member-id> --post publication.json \
   --approval-hash <reviewed-sha256>
 ```
 
-The first command prints the approval hash. The second checks the credential,
-text, ordered image bytes and alt text, initial reply parent, and Premium
-opt-in before making any X request. The command returns confirmed post IDs
-and the approval hash.
-Each subsequent post replies to the previous confirmed ID. Check X after an
-unknown result before trying again. If a thread stops after publishing some
-posts, use the last confirmed post as the parent for a separately reviewed
-document containing the remaining posts. X's self-serve reply rules can limit
-which parents the API accepts.
+The first command is offline: it validates the document and prints an
+approval hash without making an X request. Review the exact text, URL, member
+account, and Premium opt-in, then use that hash for one dispatch. The second
+command verifies the hash against the credential, text, ordered image bytes
+and alt text, reply parent, and Premium opt-in before making an X request. Any
+edit requires a fresh hash and review. The hash proves the submitted content
+matches the reviewed bytes; it is not a separate signed owner approval.
+
+For a single text-only post, Kirzner sends one post-create request. A success
+receipt contains the confirmed post ID and approval hash. The current
+one-shot `publish x` command has no durable request claim or automated
+reconciliation command. If the request times out or returns an unknown
+outcome, check the intended account's posts in X before doing anything else.
+Do not dispatch again until you have established that no post was created;
+if you cannot resolve the result, stop and leave it unretried. Once absence is
+confirmed, review the current account, content, and price/credit state again,
+generate a fresh hash if anything changed, and make a new single dispatch.
+Kirzner cannot verify Premium entitlement or credits before submission.
+
+For multi-post documents, each subsequent post replies to the previous
+confirmed ID. If a thread stops after publishing some posts, use the last
+confirmed post as the parent for a separately reviewed document containing
+the remaining posts. X's self-serve reply rules can limit which parents the
+API accepts.
 
 To publish the X item staged under a campaign and post slug, run:
 
