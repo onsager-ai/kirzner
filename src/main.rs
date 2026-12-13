@@ -1445,7 +1445,9 @@ async fn browser_cli(
             provider,
             &credential_id,
             &draft,
-            approved.zip(store.as_ref()),
+            approved,
+            store,
+            key_files,
         )
         .await;
     }
@@ -1465,16 +1467,14 @@ async fn browser_cli(
             tags: Vec::new(),
             images: flags.images,
         };
-        let store = match approved {
-            Some(_) => Some(open_credential_store(data, key_files).await?),
-            None => None,
-        };
         return prefill_browser_draft(
             data,
             provider,
             credential_id,
             &draft,
-            approved.zip(store.as_ref()),
+            approved,
+            None,
+            key_files,
         )
         .await;
     }
@@ -1548,9 +1548,11 @@ async fn prefill_browser_draft(
     provider: credentials::Provider,
     credential_id: &str,
     draft: &browser_runner::Draft,
-    approved: Option<(&str, &credentials::Store)>,
+    approved: Option<&str>,
+    store: Option<credentials::Store>,
+    key_files: &KeyFiles,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some((approval_hash, store)) = approved else {
+    let Some(approval_hash) = approved else {
         println!(
             "{}",
             browser_runner::approval_hash(provider, credential_id, draft, Path::new("."))?
@@ -1558,6 +1560,10 @@ async fn prefill_browser_draft(
         return Ok(());
     };
     let post = TempBrowserDraft::write(draft)?;
+    let store = match store {
+        Some(store) => store,
+        None => open_credential_store(data, key_files).await?,
+    };
     run_browser(
         browser_runner::Prefill {
             data_dir: data,
@@ -1566,7 +1572,7 @@ async fn prefill_browser_draft(
             post_path: &post.0,
             approval_hash,
         },
-        store,
+        &store,
     )
     .await
 }

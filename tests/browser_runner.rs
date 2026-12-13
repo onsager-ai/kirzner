@@ -61,6 +61,46 @@ impl Drop for Scratch {
     }
 }
 
+#[test]
+fn inline_prefill_temp_write_failure_leaves_workspace_absent() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new();
+    let data = scratch.path("workspace");
+    let key = scratch.path("key");
+    fs::write(&key, KEY).unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // A missing parent makes the draft write fail even when running as root.
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kirzner"));
+    command
+        .env("KIRZNER_DATA_DIR", &data)
+        .env("TMPDIR", scratch.path("missing"))
+        .args([
+            "browser",
+            "prefill",
+            "--platform",
+            "juejin",
+            "--credential",
+            "00000000-0000-4000-8000-000000000001",
+            "--title",
+            "Title",
+            "--body",
+            "Body",
+        ]);
+    let preview = command.output().unwrap();
+    assert!(preview.status.success());
+    let hash = String::from_utf8(preview.stdout).unwrap();
+    let result = command
+        .args(["--approval-hash", hash.trim(), "--master-key-file"])
+        .arg(key)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("NotFound"));
+    assert!(!data.exists());
+}
+
 fn session(value: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "cookies": [{
