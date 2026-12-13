@@ -586,6 +586,17 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     if let [group, rest @ ..] = args.as_slice()
         && group == "credentials"
     {
+        if let [verb] = rest
+            && verb == "list"
+        {
+            return Ok(match credentials_list(&data, &key_files).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            });
+        }
         credentials_cli(&data, rest, &key_files).await?;
         return Ok(ExitCode::SUCCESS);
     }
@@ -1012,6 +1023,55 @@ async fn campaign_preflight(
     })
 }
 
+#[derive(Debug, thiserror::Error)]
+enum CredentialListError {
+    #[error(
+        "Could not load the configured master key. Check --master-key-file and any --master-key-previous-file for valid key contents, ownership, and private permissions."
+    )]
+    KeyFile,
+    #[error(
+        "Could not load a master key from systemd. Check LoadCredential=, the delivered key files in CREDENTIALS_DIRECTORY, and their contents and permissions, or pass --master-key-file for an interactive run."
+    )]
+    SystemdKey,
+    #[error(
+        "The loaded master keys do not match the workspace's active key. Check KIRZNER_DATA_DIR and the keys configured for that workspace, especially after rotation."
+    )]
+    KeyMismatch,
+    #[error(
+        "Could not access the credential database. Check KIRZNER_DATA_DIR and the database's ownership, permissions, and health."
+    )]
+    Storage,
+    #[error("Could not write credential metadata. Check the output destination.")]
+    Output,
+}
+
+impl From<credentials::Error> for CredentialListError {
+    fn from(error: credentials::Error) -> Self {
+        match error {
+            credentials::Error::Key => Self::KeyMismatch,
+            _ => Self::Storage,
+        }
+    }
+}
+
+async fn credentials_list(data: &Path, key_files: &KeyFiles) -> Result<(), CredentialListError> {
+    let keys = key_files.load().map_err(|_| {
+        if key_files.current.is_some() {
+            CredentialListError::KeyFile
+        } else {
+            CredentialListError::SystemdKey
+        }
+    })?;
+    let database = open_business_store(data)
+        .await
+        .map_err(|_| CredentialListError::Storage)?
+        .credential_database();
+    let store = database.open(keys).await?;
+    let entries = store.list().await?;
+    let json = serde_json::to_string_pretty(&entries).map_err(|_| CredentialListError::Output)?;
+    writeln!(io::stdout().lock(), "{json}").map_err(|_| CredentialListError::Output)
+}
+
 async fn credentials_cli(
     data: &Path,
     args: &[OsString],
@@ -1135,20 +1195,18 @@ async fn credentials_cli(
             let token = database.issue_token(scope, actor, &capabilities).await?;
             println!("{}", token.as_str());
         }
-        [verb] if verb == "import-env" || verb == "rotate-kek" || verb == "list" => {
+        [verb] if verb == "import-env" || verb == "rotate-kek" => {
             let keys = key_files.load()?;
             let database = open_business_store(data).await?.credential_database();
             let store = database.open(keys).await?;
             if verb == "rotate-kek" {
                 store.rotate_kek(&Actor::system()).await?;
                 println!("Credential master key rotation verified");
-            } else if verb == "import-env" {
+            } else {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&store.import_env(&LiveVerifier).await?)?
                 );
-            } else {
-                println!("{}", serde_json::to_string_pretty(&store.list().await?)?);
             }
         }
         _ => return Err(usage().into()),

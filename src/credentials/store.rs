@@ -331,13 +331,14 @@ impl Store {
     }
 
     pub async fn list(&self) -> Result<Vec<Credential>> {
-        let mut conn = self.database.pool.acquire().await?;
-        self.active(&mut conn).await?;
-        Ok(
-            sqlx::query_as("SELECT * FROM credentials ORDER BY created_at DESC, id DESC")
-                .fetch_all(&mut *conn)
-                .await?,
-        )
+        // Check the key and read the metadata from the same SQLite snapshot.
+        let mut tx = self.database.pool.begin().await?;
+        self.active(&mut tx).await?;
+        let entries = sqlx::query_as("SELECT * FROM credentials ORDER BY created_at DESC, id DESC")
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(entries)
     }
 
     pub async fn get(&self, id: &str) -> Result<Credential> {
