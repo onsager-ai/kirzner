@@ -1,4 +1,4 @@
-use kirzner::publish::edition::{ArticleExport, ExportPlan, FigureTheme, render};
+use kirzner::publish::edition::{ArticleExport, ExportPlan, FigureTheme, ImagePin, render};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -157,16 +157,20 @@ title: Synthetic ordinary figure
 10. A listed figure
 
     <figure>
-        <img src="body.png" alt="Listed image" />
+        <img src="listed.png" alt="Listed image" />
     </figure>
 "#;
     for profile in ["wechat_oa/1", "x_article/1"] {
         let mut plan = plan(profile, "en", false);
         plan.source_sha256 = sha(source.as_bytes());
         plan.images.cover = None;
-        plan.images.body.push(plan.images.body[0].clone());
+        plan.images.body.push(ImagePin {
+            reference: "listed.png".into(),
+            file: "listed.png".into(),
+            sha256: sha(PNG),
+        });
         let result = render(source.as_bytes(), &plan, |file| {
-            assert_eq!(file, "body.png");
+            assert!(matches!(file, "body.png" | "listed.png"));
             Ok(PNG.to_vec())
         })
         .unwrap();
