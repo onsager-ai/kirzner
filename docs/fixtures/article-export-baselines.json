@@ -1,0 +1,133 @@
+[
+  {
+    "commit": "69e7e0d9483b15bf96d3093edbada29634bd5ed6",
+    "edition": "2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions",
+    "locales": {
+      "en": {
+        "source_sha256": "7c0cec879dfd8887c395b540d694d9a2f565e23a16f2abc94704351cec8f426c",
+        "outputs": {
+          "wechat": null,
+          "x": {
+            "sha256": "541d233e1d875c1f05a04a9a23cd61c08ac8fbfa598a2df947d83f88662acc8d",
+            "tables": 0,
+            "image_markers": 15,
+            "media": [
+              "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/cover.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/scorecard-summary.png",
+              "/img/blog/2026-11-17-t3-code-the-vs-code-of-the-ai-agent-era/wechat/screenshot-subagents.png",
+              "/img/blog/2026-11-17-t3-code-the-vs-code-of-the-ai-agent-era/wechat/screenshot-desktop-mobile.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/dispatch-vs-coordination-latency-en.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/after-hours-interaction-share-en.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-1-4-en.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-5-8-en.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-9-12-en.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-blog-1-3-en.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-blog-4-6-en.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-outlook-1-3-en.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-outlook-4-5-en.png",
+              "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/landscape-en-1280.png",
+              "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/tools-en-1280.png",
+              "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/assessment-en-1280.png"
+            ]
+          }
+        },
+        "media_sha256": {
+          "/img/blog/2026-11-17-t3-code-the-vs-code-of-the-ai-agent-era/wechat/screenshot-desktop-mobile.png": "4d9919b1e56d13577bc79fa88a78535bca2dfd3c3c874478e9307586ccd319be",
+          "/img/blog/2026-11-17-t3-code-the-vs-code-of-the-ai-agent-era/wechat/screenshot-subagents.png": "2f369ebdaaaad3de01bcf5ad4858bd0b48ec2e18be61c21bde3c4fede6e82f9f",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/after-hours-interaction-share-en.png": "f2ac20118c2a15d3d9405352a5bb36960406625f4a8a6001497339f51f9c943a",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/dispatch-vs-coordination-latency-en.png": "a7ff39fb98adc9e0ea242c6e46a5909f3e13bf1b52623d5bcf6ea2c9d50217c4",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-blog-1-3-en.png": "50d4470654fc912d7c2e8ab31add41d9036c330c0025d6dbf9e7bb45fcb9aa8e",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-blog-4-6-en.png": "a75078ebdcbd86487fcbd07dbfbf714faba6a4c6e2b7b5e81415d12d751d2324",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-1-4-en.png": "9f08d95b261dd84279c68cc45f6c48ce90cc96a57e88e076d4d9df76ed864ed4",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-5-8-en.png": "7d0101b007265e33b8b9f544663efe07c5e23109399b383f6912fc1aeef3c09a",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-9-12-en.png": "3c088416e90bddd5f33eb808a7c2de3792d07c5c9daea0096ab0c08feab422e3",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-outlook-1-3-en.png": "366b4c4a4c9b2a483e6280970a2ed6f63bce299a5099d32c49177613e62ebdf8",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-outlook-4-5-en.png": "02c2beb2e533b348bc10bcc90307dfa1e33030093f6cdb82a0cb36fee8fa7d92",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/scorecard-summary.png": "fc03c9f51df93cc526cefe20a529abe73fe03984eb78d8a3c36d7402047444ac",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/assessment-en-1280.png": "20b633c7199ff555e774eeb26a4e0dd1eb51a3e3b2f64ee739f775f23694931a",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/cover.png": "93cbed7e0062d072c638919b1d1b1454b800e57d2f371e83428f0cef4bb51437",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/landscape-en-1280.png": "a354c02f8c2e986dd8e54ad106befcd71d0526c45945e4f14d298d1880ab4a82",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/tools-en-1280.png": "153f0c02f50608ae1c13bacf371eb07e15cbf84394d81aa499afa8049c0b14fa"
+        }
+      },
+      "zh": {
+        "source_sha256": "811fdf715f038aeb5527e135e83527c48ec2c4b864921003d2502150a455aad3",
+        "outputs": {
+          "wechat": {
+            "sha256": "a2aaa6c8e5a83ae67a0d46967060c74432c65b00b24fd378f968eab973abbe80",
+            "tables": 0,
+            "image_markers": 0,
+            "media": [
+              "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/cover.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/scorecard-summary-zh.png",
+              "/img/blog/2026-11-17-t3-code-the-vs-code-of-the-ai-agent-era/wechat/screenshot-subagents.png",
+              "/img/blog/2026-11-17-t3-code-the-vs-code-of-the-ai-agent-era/wechat/screenshot-desktop-mobile.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/dispatch-vs-coordination-latency-zh.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/after-hours-interaction-share-zh.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-1-4-zh.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-5-8-zh.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-9-12-zh.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-blog-1-3-zh.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-blog-4-6-zh.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-outlook-1-3-zh.png",
+              "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-outlook-4-5-zh.png",
+              "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/landscape-zh-1280.png",
+              "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/tools-zh-1280.png",
+              "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/assessment-zh-1280.png"
+            ]
+          },
+          "x": null
+        },
+        "media_sha256": {
+          "/img/blog/2026-11-17-t3-code-the-vs-code-of-the-ai-agent-era/wechat/screenshot-desktop-mobile.png": "4d9919b1e56d13577bc79fa88a78535bca2dfd3c3c874478e9307586ccd319be",
+          "/img/blog/2026-11-17-t3-code-the-vs-code-of-the-ai-agent-era/wechat/screenshot-subagents.png": "2f369ebdaaaad3de01bcf5ad4858bd0b48ec2e18be61c21bde3c4fede6e82f9f",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/after-hours-interaction-share-zh.png": "0241f0829cb5fe486e23e296cc1083ad062e1c30ea635853457ae6415bca93a2",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/dispatch-vs-coordination-latency-zh.png": "de8fa9b78c245b372f2d0f61a58f41f18d101f54973ad046273fef51a2b93c8b",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-blog-1-3-zh.png": "006a1b93f17a6084077b43496fe49bab2c998e412d026742f49e493afda73bed",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-blog-4-6-zh.png": "e699a79d0b84a34a31a431ef202707fd06d86508ae08e4b70a25a7aa63a92a8c",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-1-4-zh.png": "40e32ee17e8d1e23f5c8fe9e2aad3318fb065627f3fb0e5c42e8364be0affd88",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-5-8-zh.png": "c4e3940b809dcbc141493a9871164dc5f9ef7639c6db3eff6089e912469469a5",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-march-9-12-zh.png": "1acb29727937ab11bbacf79647206b34e71f2b5c07635ed713569f2f19297e91",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-outlook-1-3-zh.png": "ec8f9d591a3ff43622aabdccc9b523564a49a6678c83403585d7dd987cdcd56f",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/ledger-outlook-4-5-zh.png": "42bd85a38e7d72a0df1c4021650a0796b0e5944e4de1ce68a051b8daeac5907f",
+          "/img/blog/2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions/scorecard-summary-zh.png": "0aea71abf11e9debe3e8299f44b65770e9e01d159f0f6ca2208c23700ee34d14",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/assessment-zh-1280.png": "93ac2a9ad67160e7ec6ba87d5cd098e4d46a9a6f75a1b6ca78561d30b2fc9839",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/cover.png": "93cbed7e0062d072c638919b1d1b1454b800e57d2f371e83428f0cef4bb51437",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/landscape-zh-1280.png": "f1025e3d70b985ffce98a2ce3f4dfbcad69a2135eb9c0a4b6dfc8b9bb51e8cbd",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/tools-zh-1280.png": "ca7fad203f1f22aa3b6a168ce80fce2f177ebb919e70054af3dad57714f44323"
+        }
+      }
+    }
+  },
+  {
+    "commit": "43d29d67514b92ad6d857ea6d85a4de33df7cf80",
+    "edition": "2026-12-14-run-agent-workbench-on-one-plan",
+    "locales": {
+      "en": {
+        "source_sha256": "03e333adff9aeedf80bd113e3bc4ce1329fb96ea40e41cb4760cd1b6e3c99058",
+        "outputs": {
+          "wechat": null,
+          "x": null
+        },
+        "media_sha256": {}
+      },
+      "zh": {
+        "source_sha256": "f1502f1e6349c07a24eeb787596194bec633185112f3ef71927f2dbb0aafbe44",
+        "outputs": {
+          "wechat": {
+            "sha256": "0508ca84e25b534599b15f5912587eac1dfbd3990c0fdefd9f30c1909f93db2a",
+            "tables": 4,
+            "image_markers": 0,
+            "media": [
+              "/img/blog/run-agent-workbench-on-one-plan/cover.png"
+            ]
+          },
+          "x": null
+        },
+        "media_sha256": {
+          "/img/blog/run-agent-workbench-on-one-plan/cover.png": "d02804b3e09c0d52bb50440208eb31de2ea07a70b094843c3a606f05c8bf069e"
+        }
+      }
+    }
+  }
+]
