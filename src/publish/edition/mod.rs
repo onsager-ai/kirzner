@@ -98,12 +98,46 @@ pub struct ExportImage {
     pub bytes: Vec<u8>,
 }
 
+/// Size of the generated WeChat body fragment, before browser serialization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WechatBodySize {
+    pub estimated_visible_characters: usize,
+    pub html_bytes: usize,
+}
+
+impl WechatBodySize {
+    pub const WARNING_ABOVE: usize = 20_000;
+
+    fn measure(body: &str) -> Self {
+        let article = scraper::Html::parse_fragment(body);
+        let mut count = 0;
+        let mut whitespace = false;
+        for character in article.root_element().text().flat_map(str::chars) {
+            if character.is_whitespace() {
+                whitespace = count > 0;
+            } else {
+                count += 1 + usize::from(whitespace);
+                whitespace = false;
+            }
+        }
+        Self {
+            estimated_visible_characters: count,
+            html_bytes: body.len(),
+        }
+    }
+
+    pub fn show_warning(self) -> bool {
+        self.estimated_visible_characters > Self::WARNING_ABOVE
+    }
+}
+
 pub struct ArticleExport {
     pub title: String,
     pub digest_text: String,
     pub markdown: String,
     pub body_html: String,
     pub copy_helper_html: String,
+    pub wechat_body_size: Option<WechatBodySize>,
     pub manifest_json: Vec<u8>,
     pub cover: Option<ExportImage>,
     pub images: Vec<ExportImage>,
@@ -137,6 +171,8 @@ struct Receipt<'a> {
     original_url: Option<&'a str>,
     table_figures: bool,
     wechat_links: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wechat_body_size: Option<WechatBodySize>,
     cover: Option<ImageReceipt<'a>>,
     body: Vec<ImageReceipt<'a>>,
 }
@@ -277,6 +313,8 @@ pub fn render(
         .trim()
         .to_owned();
     let author = plan.author.clone().unwrap_or_else(|| author(&metadata));
+    let wechat_body_size =
+        (plan.profile == ExportProfile::WechatOa).then(|| WechatBodySize::measure(&body_html));
     let copy_helper_html = page::helper(
         plan,
         &page::Metadata {
@@ -284,6 +322,7 @@ pub fn render(
             author: &author,
             digest: &digest_text,
             original: original.as_ref(),
+            wechat_body_size,
         },
         cover.as_ref(),
         &images,
@@ -298,6 +337,7 @@ pub fn render(
         original_url: original.as_ref().map(Url::as_str),
         table_figures: plan.table_figures,
         wechat_links: &links,
+        wechat_body_size,
         cover: cover.as_ref().map(ImageReceipt::from),
         body: images.iter().map(ImageReceipt::from).collect(),
     })?;
@@ -308,6 +348,7 @@ pub fn render(
         markdown,
         body_html,
         copy_helper_html,
+        wechat_body_size,
         manifest_json,
         cover,
         images,

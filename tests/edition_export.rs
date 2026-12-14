@@ -129,3 +129,54 @@ fn approval_binds_exact_source_image_slots_and_raster_bytes() {
         .is_err()
     );
 }
+
+#[test]
+fn wechat_measures_only_the_generated_body_and_warns_above_20000_characters() {
+    use kirzner::publish::edition::WechatBodySize;
+
+    let budget = WechatBodySize::WARNING_ABOVE;
+    let mut plan = plan("wechat_oa/1", "zh", false);
+    plan.images.cover = None;
+    plan.images.body.clear();
+    for count in [budget - 1, budget, budget + 1, 24_149] {
+        let source = format!(
+            "---\ntitle: Not part of the body\n---\n{}\n",
+            "字".repeat(count)
+        );
+        plan.source_sha256 = sha(source.as_bytes());
+        let export = render(source.as_bytes(), &plan, |_| panic!("no images")).unwrap();
+        let size = export.wechat_body_size.unwrap();
+        assert_eq!(size.estimated_visible_characters, count);
+        assert_eq!(size.html_bytes, export.body_html.len());
+        assert_eq!(size.show_warning(), count > budget);
+        assert_eq!(
+            export
+                .copy_helper_html
+                .contains("id=\"wechat-size-warning\""),
+            count > budget
+        );
+        assert!(export.copy_helper_html.contains("id=\"copy-body\""));
+        let receipt: serde_json::Value = serde_json::from_slice(&export.manifest_json).unwrap();
+        assert_eq!(
+            receipt["wechat_body_size"]["html_bytes"],
+            export.body_html.len()
+        );
+    }
+
+    let source = "---\ntitle: Metadata\n---\n A   &amp; 字 ![Excluded alt](body.png)\n";
+    plan.source_sha256 = sha(source.as_bytes());
+    let mut pin_plan = self::plan("wechat_oa/1", "zh", false);
+    plan.images.body.append(&mut pin_plan.images.body);
+    let export = render(source.as_bytes(), &plan, |_| Ok(PNG.to_vec())).unwrap();
+    let size = export.wechat_body_size.unwrap();
+    assert_eq!(size.estimated_visible_characters, "A & 字".chars().count());
+    assert!(size.html_bytes > PNG.len());
+    assert!(export.body_html.contains("data:image/png;base64,"));
+
+    plan.profile = kirzner::publish::edition::ExportProfile::XArticle;
+    let export = render(source.as_bytes(), &plan, |_| Ok(PNG.to_vec())).unwrap();
+    assert!(export.wechat_body_size.is_none());
+    assert!(!export.copy_helper_html.contains("wechat-body-size"));
+    let receipt: serde_json::Value = serde_json::from_slice(&export.manifest_json).unwrap();
+    assert!(receipt.get("wechat_body_size").is_none());
+}

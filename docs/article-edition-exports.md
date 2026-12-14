@@ -88,6 +88,16 @@ in the local preview. X Article emits numbered markers with the matching
 upload files. If an editor removes an image during paste, upload its packaged
 file manually.
 
+WeChat also shows an estimated visible character count and the exact UTF-8
+byte count of the generated body HTML. The character estimate counts decoded
+text as Unicode code points, collapses whitespace, and excludes image alt
+text and block layout. The byte count includes the body markup and embedded
+images. Both exclude the helper controls, cover preview and page scripts.
+Above 20,000 estimated characters, the helper asks the operator to review
+formatting after pasting. The command still creates the package and the copy
+control remains available. This threshold prompts a review. It does not
+identify the cause of reported formatting loss on iOS or a platform limit.
+
 The export uses the existing manual package lifecycle and WeChat draft
 contract. After manual publication, use `publish record` with the
 package's digest and approved proposal version. Older packages and the

@@ -1,4 +1,4 @@
-use super::{ExportImage, ExportPlan, ExportProfile, Locale, escape};
+use super::{ExportImage, ExportPlan, ExportProfile, Locale, WechatBodySize, escape};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -38,6 +38,7 @@ pub(super) struct Metadata<'a> {
     pub author: &'a str,
     pub digest: &'a str,
     pub original: Option<&'a Url>,
+    pub wechat_body_size: Option<WechatBodySize>,
 }
 
 pub(super) fn helper(
@@ -52,6 +53,7 @@ pub(super) fn helper(
         author,
         digest,
         original,
+        wechat_body_size,
     } = metadata;
     let title = escape(title);
     let lang = match plan.locale {
@@ -90,6 +92,20 @@ pub(super) fn helper(
         controls.push_str(&field("Digest", "digest", &escape(digest), &counter));
     }
     controls.push_str("</dl>");
+    if let Some(size) = wechat_body_size {
+        write!(
+            controls,
+            "<p id=\"wechat-body-size\">Estimated visible characters: {}. Article-body HTML: {} bytes.</p>\
+             <p>Counts apply to the generated body only. The estimate counts Unicode characters in rendered text, folds whitespace and excludes image alt text. HTML bytes include UTF-8 markup and embedded body images.</p>",
+            size.estimated_visible_characters,
+            size.html_bytes,
+        ).unwrap();
+        if size.show_warning() {
+            controls.push_str(
+                "<p id=\"wechat-size-warning\" role=\"note\"><strong>Formatting check recommended.</strong> This body exceeds 20,000 estimated visible characters. Review the formatting in WeChat after you paste.</p>",
+            );
+        }
+    }
     if let Some(cover) = cover {
         write!(controls,
             "<figure><img id=\"cover-preview\" src=\"{}\" alt=\"Cover preview\"><figcaption>{} <button type=\"button\" id=\"copy-cover\">Copy cover</button></figcaption></figure>",
