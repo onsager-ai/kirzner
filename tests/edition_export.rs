@@ -1,5 +1,5 @@
 use kirzner::publish::edition::{ArticleExport, ExportPlan, render};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 

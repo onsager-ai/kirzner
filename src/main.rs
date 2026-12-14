@@ -256,7 +256,7 @@ fn parse_cli(args: &[OsString]) -> io::Result<Option<Cli<'_>>> {
                     platform: text(args["--platform"])?,
                     out: Path::new(args["--out"]),
                 },
-                args.get("--export-plan").map(Path::new),
+                args.get("--export-plan").copied().map(Path::new),
             )))
         }
         [noun, verb, args @ ..] if noun == "publish" && verb == "video-package" => {

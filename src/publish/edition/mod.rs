@@ -49,6 +49,8 @@ pub struct ExportPlan {
     #[serde(default)]
     pub original_url: Option<String>,
     #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
     pub table_figures: bool,
     #[serde(default)]
     pub wechat_links: BTreeMap<String, String>,
@@ -274,7 +276,7 @@ pub fn render(
         .unwrap_or_default()
         .trim()
         .to_owned();
-    let author = author(&metadata);
+    let author = plan.author.clone().unwrap_or_else(|| author(&metadata));
     let copy_helper_html = page::helper(
         plan,
         &page::Metadata {

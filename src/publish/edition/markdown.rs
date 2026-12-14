@@ -130,9 +130,10 @@ fn rewrite(
             {
                 ranges.next();
             }
+            let content_start = whole.end() - whole.as_str().trim_start_matches([' ', '\t']).len();
             if ranges
                 .peek()
-                .is_some_and(|range| range.contains(&whole.start()))
+                .is_some_and(|range| range.contains(&content_start))
             {
                 whole.as_str().into()
             } else {
@@ -294,9 +295,17 @@ impl<F: FnMut(&str, &str) -> Result<String>> Renderer<'_, F> {
                             ..context
                         },
                     )?);
+                    if context.list
+                        && !context.quote
+                        && matches!(tag, Tag::Paragraph)
+                        && matches!(events.first(), Some(Event::Start(Tag::Paragraph)))
+                    {
+                        html.push_str("<br/><br/>");
+                    }
                 }
-                Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                    html.push_str(&escape(text))
+                Event::Text(text) => html.push_str(&escape(text)),
+                Event::Html(text) | Event::InlineHtml(text) => {
+                    html.push_str(&escape(text).replace('\n', " "));
                 }
                 Event::Code(text) => {
                     let style = if self.wechat() {
@@ -342,7 +351,13 @@ impl<F: FnMut(&str, &str) -> Result<String>> Renderer<'_, F> {
                 }
             }
             Tag::Image { dest_url, .. } => {
-                let alt: String = events.iter().filter_map(text_event).collect();
+                let alt: String = events
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::Html(html) | Event::InlineHtml(html) => Some(html.as_ref()),
+                        _ => text_event(event),
+                    })
+                    .collect();
                 (self.image)(dest_url, &alt)?
             }
             Tag::Link { dest_url, .. } => {

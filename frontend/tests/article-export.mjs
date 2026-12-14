@@ -101,7 +101,7 @@ try {
     assert.equal(await article.locator('table, img').count(), 0)
     await page.getByRole('button', { name: 'Copy body' }).click()
     await page.getByRole('status').filter({ hasText: 'Body copied.' }).waitFor()
-    assert.match(await page.evaluate(() => window.copied['text/html']), /<h2>.*\[IMAGE 2\].*本文首发于/)
+    assert.match(await page.evaluate(() => window.copied['text/html']), /<h2>.*\[IMAGE 2\].*本文首发于/s)
     assert.deepEqual(external, [])
     await context.close()
   }

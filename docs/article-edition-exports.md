@@ -45,8 +45,8 @@ an X Article. The same interface accepts EN and ZH editions.
 - Frontmatter requires `title`. It also reads `author` or a list of
   `authors` (literal names or objects with a `name`), `wechat_digest`,
   `summary`, `description`, `original_url`, `wechat_url`, and image
-  metadata. Use `author` when a site normally resolves author IDs from a
-  separate registry. The WeChat digest counter uses Unicode characters and
+  metadata. Set `author` in the plan to use a display name from a separate
+  author registry while retaining the exact source bytes. The WeChat digest counter uses Unicode characters and
   flags text over 120 characters for editing. Use an explicit digest or
   summary when the original source has no description.
 - Set the original HTTPS URL in frontmatter or the plan. WeChat uses
