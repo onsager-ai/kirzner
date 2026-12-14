@@ -11,6 +11,8 @@ use std::{
 #[derive(Serialize)]
 struct Manifest<'a> {
     schema_version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proposal_version: Option<u32>,
     article_id: &'a str,
     platform: &'a str,
     title: &'a str,
@@ -51,6 +53,7 @@ pub struct Bundle<'a> {
     files: BTreeMap<&'a str, Vec<u8>>,
     pub(super) canonical: Vec<u8>,
     digest: String,
+    versioned: bool,
 }
 
 impl<'a> Bundle<'a> {
@@ -62,6 +65,24 @@ impl<'a> Bundle<'a> {
         article: &'a Article,
         adapter: &'a dyn PublisherAdapter,
         proposal_version: Option<u32>,
+    ) -> Result<Self> {
+        Self::build_article(article, adapter, proposal_version, None)
+    }
+
+    pub(super) fn build_edition(
+        article: &'a Article,
+        adapter: &'a dyn PublisherAdapter,
+        proposal_version: u32,
+        export: super::edition::ArticleExport,
+    ) -> Result<Self> {
+        Self::build_article(article, adapter, Some(proposal_version), Some(export))
+    }
+
+    fn build_article(
+        article: &'a Article,
+        adapter: &'a dyn PublisherAdapter,
+        proposal_version: Option<u32>,
+        export: Option<super::edition::ArticleExport>,
     ) -> Result<Self> {
         let platform = adapter.id();
         super::platforms::ensure_article_target(platform)?;
@@ -79,6 +100,7 @@ impl<'a> Bundle<'a> {
         let record = article.metadata();
         let manifest = Manifest {
             schema_version: 1,
+            proposal_version: proposal_version.filter(|_| export.is_some()),
             article_id: &record.id,
             platform,
             title: &normalized.title,
@@ -95,8 +117,9 @@ impl<'a> Bundle<'a> {
             normalized_body_sha256: sha256(normalized.markdown.as_bytes()),
             assets: &record.assets,
         };
-        let checklist = checklist(&manifest, adapter);
-        let article_html = (platform == "wechat_oa")
+        let versioned = export.is_some();
+        let checklist = checklist(&manifest, adapter, versioned);
+        let article_html = (!versioned && platform == "wechat_oa")
             .then(|| super::platforms::render_wechat_oa_html(&normalized.markdown));
         let mut manifest_json = serde_json::to_vec_pretty(&manifest)?;
         manifest_json.push(b'\n');
@@ -111,7 +134,12 @@ impl<'a> Bundle<'a> {
         if let Some(html) = article_html {
             files.insert("article.html", html.into_bytes());
         }
+        if let Some(export) = export {
+            files.insert("article.html", export.copy_helper_html.into_bytes());
+            files.insert("export.json", export.manifest_json);
+        }
         let mut bundle = Self::from_files(&record.id, platform, files);
+        bundle.versioned = versioned;
         bundle.add_supervised_draft(
             proposal_version.unwrap_or_default(),
             manifest.title,
@@ -173,6 +201,7 @@ impl<'a> Bundle<'a> {
             files,
             canonical,
             digest,
+            versioned: false,
         }
     }
 
@@ -229,7 +258,10 @@ impl<'a> Bundle<'a> {
     }
 
     pub(super) fn stage(&self, out: &Path) -> Result<BundleExport<'_>> {
-        let parent = out.join(self.content_id);
+        let mut parent = out.join(self.content_id);
+        if self.versioned {
+            parent = parent.join("exports").join(&self.digest);
+        }
         let destination = parent.join(self.platform);
         let mut export = BundleExport {
             bundle: self,
@@ -330,7 +362,7 @@ impl Drop for BundleExport<'_> {
     }
 }
 
-fn checklist(manifest: &Manifest<'_>, adapter: &dyn PublisherAdapter) -> String {
+fn checklist(manifest: &Manifest<'_>, adapter: &dyn PublisherAdapter, versioned: bool) -> String {
     let creator = adapter
         .creator_url()
         .unwrap_or("Open your chosen platform’s creator editor");
@@ -362,7 +394,13 @@ fn checklist(manifest: &Manifest<'_>, adapter: &dyn PublisherAdapter) -> String 
         ));
     }
     markdown.push('\n');
-    if adapter.id() == "wechat_oa" {
+    if versioned {
+        markdown.push_str(concat!(
+            "Open `article.html` locally and use Copy body for the article editor. ",
+            "Use the copy controls for metadata and upload images in the listed order. ",
+            "See `export.json` for the renderer, edition and verified image pins.\n\n"
+        ));
+    } else if adapter.id() == "wechat_oa" {
         markdown.push_str(concat!(
             "Prepare `article.html` in the WeChat editor. Upload the cover and inline ",
             "images from `assets/` using the editor; external image URLs need manual ",
@@ -379,7 +417,7 @@ fn checklist(manifest: &Manifest<'_>, adapter: &dyn PublisherAdapter) -> String 
     }
     if manifest.assets.is_empty() {
         markdown.push_str("\nNo images to upload.\n");
-    } else if adapter.id() != "wechat_oa" {
+    } else if !versioned && adapter.id() != "wechat_oa" {
         markdown.push_str(concat!(
             "\n- [ ] Replace each relative `assets/...` image link in `article.md` ",
             "with the URL returned by the platform's image uploader.\n"

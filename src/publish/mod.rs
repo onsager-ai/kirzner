@@ -2,6 +2,7 @@
 mod article;
 mod bundle;
 pub(crate) mod dev;
+pub mod edition;
 mod platforms;
 mod video;
 
@@ -534,18 +535,73 @@ pub async fn package(
     data_dir: &Path,
     request: PackageRequest<'_>,
 ) -> Result<Packaged> {
-    let adapter = platforms::lookup(request.platform)?;
+    package_with_plan(store, data_dir, request, None).await
+}
+
+/// Package a local, exact source edition using the existing proposal approval.
+pub async fn package_edition(
+    store: &BusinessStore,
+    data_dir: &Path,
+    request: PackageRequest<'_>,
+    plan: &Path,
+) -> Result<Packaged> {
+    package_with_plan(store, data_dir, request, Some(plan)).await
+}
+
+async fn package_with_plan(
+    store: &BusinessStore,
+    data_dir: &Path,
+    request: PackageRequest<'_>,
+    plan: Option<&Path>,
+) -> Result<Packaged> {
     let mut workspace = store.load_workspace(LOCAL_WORKSPACE_ID).await?;
     let experiment = authorized_package(&workspace, request.experiment_id, request.version)?;
-    let article = match workspace
-        .articles
-        .iter()
-        .find(|a| request.article == OsStr::new(&a.id))
-    {
-        Some(record) => read_article(data_dir, record)?,
-        None => Article::read(Path::new(request.article))?,
+    let article;
+    let bundle = if let Some(plan_path) = plan {
+        let plan = edition::read_plan(plan_path)?;
+        if request.platform != plan.profile.platform() {
+            return Err(invalid(
+                "Package platform does not match the export plan profile",
+            ));
+        }
+        let path = Path::new(request.article);
+        if path.file_stem() != Some(OsStr::new(&plan.edition)) {
+            return Err(invalid(
+                "Article filename must match the exact dated export edition",
+            ));
+        }
+        let source = fs::read(path)?;
+        let directory = plan_path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut export = edition::render(&source, &plan, |file| {
+            edition::read_local_image(directory, file)
+        })?;
+        article = Article::from_edition(source, &mut export);
+        Bundle::build_edition(
+            &article,
+            platforms::edition_adapter(plan.profile),
+            request.version,
+            export,
+        )?
+    } else {
+        let adapter = platforms::lookup(request.platform)?;
+        article = match workspace
+            .articles
+            .iter()
+            .find(|a| request.article == OsStr::new(&a.id))
+        {
+            Some(record) if record.id.starts_with("article-edition-") => {
+                return Err(invalid(
+                    "An edition package requires its source path and --export-plan",
+                ));
+            }
+            Some(record) => read_article(data_dir, record)?,
+            None => Article::read(Path::new(request.article))?,
+        };
+        Bundle::build_for_proposal(&article, adapter, Some(request.version))?
     };
-    let bundle = Bundle::build_for_proposal(&article, adapter, Some(request.version))?;
     // Stage the export before CAS, then make it visible only after approval and
     // the matching attempt are durable. Repeating the command reuses that attempt.
     let export = bundle.stage(request.out)?;

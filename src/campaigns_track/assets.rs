@@ -178,7 +178,7 @@ pub(super) fn valid_digest(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub(super) fn read_image(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn read_image(path: &Path) -> io::Result<Vec<u8>> {
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -199,7 +199,7 @@ pub(super) fn read_image(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 // Read dimensions from the container headers without decoding image pixels.
-fn image_header(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
+pub(crate) fn image_header(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
     let (mime, (width, height)) = if let Some(chunks) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
         ("image/png", png_dimensions(chunks)?)
     } else if let Some(segments) = bytes.strip_prefix(b"\xff\xd8")

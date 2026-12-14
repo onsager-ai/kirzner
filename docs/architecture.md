@@ -97,6 +97,11 @@ after any rollback. See the
 [DEV CLI and evidence rules](dev-publishing.md).
 External executors still own scheduling and credentials.
 
+Versioned WeChat Official Account and X Article exports share the same
+proposal and recording workflow. An exact source edition, pinned profile
+and verified local images produce an offline copy helper. See
+[versioned offline article exports](article-edition-exports.md).
+
 The optional browser pre-fill CLI runs beside this manual workflow. Browser
 session credentials use the existing AES-256-GCM envelope store. The runner
 checks the approval hash, acquires a data-directory lock and checks the host's

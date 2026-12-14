@@ -108,6 +108,9 @@ proposal after creating a package, approve the new proposal version before
 making a current recording. Otherwise, keep the package's original version
 when recording evidence for a publication already made.
 
+For pinned WeChat Official Account and X Article handoffs, see
+[versioned offline article exports](docs/article-edition-exports.md).
+
 ### Copyable article and walkthrough
 
 Save this as `article.md`:

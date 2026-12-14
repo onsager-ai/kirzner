@@ -19,8 +19,8 @@ const USAGE: &str = "Usage:\n  kirzner [--master-key-file <PATH> [--master-key-p
     kirzner workspace settings set [--brand-name <v>] [--site-url <v>] [--enabled-channels <csv>] [--voice-notes <v>] [--schedule-notes <v>]\n  \
     kirzner publish package --experiment <id> --version <n> --article <id-or-path> \
     --platform <generic|juejin|zhihu|csdn|segmentfault|cnblogs|v2ex|jianshu| \
-    oschina|wechat_oa> \
-    --out <dir>\n  \
+    oschina|wechat_oa|x_article> \
+    --out <dir> [--export-plan <path>]\n  \
     kirzner publish video-package --experiment <id> --version <n> --platform wechat_channels \
     --video <path> [--cover <path>] --title <title> [--description <desc>] [--tags <csv>] --out <dir>\n  \
     kirzner publish record --experiment <id> --version <n> --package-digest <sha256> \
@@ -128,7 +128,7 @@ impl KeyFiles {
 
 enum Cli<'a> {
     Import(&'a Path),
-    Package(publish::PackageRequest<'a>),
+    Package(publish::PackageRequest<'a>, Option<&'a Path>),
     VideoPackage(publish::VideoPackageInput<'a>),
     Record {
         experiment_id: &'a str,
@@ -237,7 +237,7 @@ fn parse_cli(args: &[OsString]) -> io::Result<Option<Cli<'_>>> {
             Ok(Some(Cli::Import(Path::new(path))))
         }
         [noun, verb, args @ ..] if noun == "publish" && verb == "package" => {
-            let args = flags(
+            let args = flags_optional(
                 args,
                 &[
                     "--experiment",
@@ -246,14 +246,18 @@ fn parse_cli(args: &[OsString]) -> io::Result<Option<Cli<'_>>> {
                     "--platform",
                     "--out",
                 ],
+                &["--export-plan"],
             )?;
-            Ok(Some(Cli::Package(publish::PackageRequest {
-                experiment_id: text(args["--experiment"])?,
-                version: text(args["--version"])?.parse().map_err(|_| usage())?,
-                article: args["--article"],
-                platform: text(args["--platform"])?,
-                out: Path::new(args["--out"]),
-            })))
+            Ok(Some(Cli::Package(
+                publish::PackageRequest {
+                    experiment_id: text(args["--experiment"])?,
+                    version: text(args["--version"])?.parse().map_err(|_| usage())?,
+                    article: args["--article"],
+                    platform: text(args["--platform"])?,
+                    out: Path::new(args["--out"]),
+                },
+                args.get("--export-plan").map(Path::new),
+            )))
         }
         [noun, verb, args @ ..] if noun == "publish" && verb == "video-package" => {
             let args = flags_optional(
@@ -402,8 +406,13 @@ impl Cli<'_> {
                 let article = publish::import_article(store, data, path).await?;
                 println!("{} {}", article.id, article.source_sha256);
             }
-            Self::Package(request) => {
-                print_package(publish::package(store, data, request).await?);
+            Self::Package(request, plan) => {
+                let package = if let Some(plan) = plan {
+                    publish::package_edition(store, data, request, plan).await?
+                } else {
+                    publish::package(store, data, request).await?
+                };
+                print_package(package);
             }
             Self::VideoPackage(request) => {
                 print_package(publish::package_video(store, data, request).await?);

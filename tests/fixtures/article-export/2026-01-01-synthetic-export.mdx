@@ -1,0 +1,55 @@
+---
+title: "Synthetic 出版 handoff"
+authors:
+  - name: Test Writer
+wechat_digest: "用于测试的摘要"
+original_url: https://example.org/zh/blog/synthetic-export
+wechat_url: https://mp.weixin.qq.com/s/synthetic
+cover: cover.png
+---
+import Mock from './mock'
+
+<!-- Editorial HTML comment -->
+{/* Editorial MDX comment */}
+
+## An offline article {#offline}
+
+正文** 强调 **。 Plain prose and `inline`.
+
+:::warning Quoted warning
+Keep the title together with this paragraph.
+
+> Nested quote.
+:::
+
+- A hanging unordered list item that wraps under the first line on a small phone viewport.
+- Child item:
+  - Nested.
+
+3. A hanging numbered item with code:
+
+   ```rust
+   let message = "this line is intentionally long so the code pane must scroll horizontally on a phone viewport";
+       // literal {/* kept in code */}
+   ```
+
+   The text after the code still belongs to the item.
+
+4. Finished.
+
+| First heading | Second heading | Third heading | Fourth heading | Fifth heading |
+| --- | --- | --- | --- | --- |
+| wrap one | wrap two | wrap three | wrap four | wrap five |
+
+{/* export-table-figures: ledger.png | Ledger "quotes" and & symbols */}
+| Ledger entry | Evidence |
+| --- | --- |
+| Figure replaces table | [Synthetic citation](https://example.net/citation) |
+
+![A "quote" & a <sign>](body.png)
+
+This has a [mapped cross-reference](/blog/another), a [self link](https://example.org/zh/blog/synthetic-export), an [external link](https://example.net/source?q=a&b=c) and [the same URL](https://example.net/source?q=a&b=c).
+
+<script>alert('unsafe input')</script>
+
+[unsafe](javascript:alert%281%29)

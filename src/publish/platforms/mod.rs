@@ -147,6 +147,31 @@ pub(super) fn lookup(platform: &str) -> Result<&'static (dyn PublisherAdapter + 
         })
 }
 
+struct XArticle;
+
+impl PublisherAdapter for XArticle {
+    fn id(&self) -> &str {
+        "x_article"
+    }
+
+    fn creator_url(&self) -> Option<&str> {
+        Some("https://x.com/compose/articles")
+    }
+
+    fn normalize(&self, article: &Article) -> Result<PlatformArticle> {
+        GenericAdapter.normalize(article)
+    }
+}
+
+pub(super) fn edition_adapter(
+    profile: super::edition::ExportProfile,
+) -> &'static dyn PublisherAdapter {
+    match profile {
+        super::edition::ExportProfile::WechatOa => &WechatOa,
+        super::edition::ExportProfile::XArticle => &XArticle,
+    }
+}
+
 fn normalize(article: &Article, name: &str, max_tags: Option<usize>) -> Result<PlatformArticle> {
     normalize_with_title_limit(article, name, MAX_TITLE_CHARS, max_tags)
 }

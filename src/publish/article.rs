@@ -72,6 +72,42 @@ impl Article {
         &self.markdown
     }
 
+    pub(super) fn from_edition(
+        source: Vec<u8>,
+        export: &mut super::edition::ArticleExport,
+    ) -> Self {
+        let source_sha256 = sha256(&source);
+        let normalized_body_sha256 = sha256(export.markdown.as_bytes());
+        let mut identity = Sha256::new();
+        identity.update(source_sha256.as_bytes());
+        identity.update(normalized_body_sha256.as_bytes());
+        let (assets, asset_bytes) = export
+            .cover
+            .iter_mut()
+            .chain(&mut export.images)
+            .map(|image| {
+                identity.update(image.asset.sha256.as_bytes());
+                (image.asset.clone(), std::mem::take(&mut image.bytes))
+            })
+            .unzip();
+        Self {
+            record: ArticleRecord {
+                id: format!("article-edition-{:x}", identity.finalize()),
+                title: export.title.clone(),
+                summary: Some(export.digest_text.clone()).filter(|digest| !digest.is_empty()),
+                tags: vec![],
+                category: None,
+                cover: export.cover.as_ref().map(|image| image.asset.path.clone()),
+                source_sha256,
+                normalized_body_sha256,
+                assets,
+            },
+            markdown: std::mem::take(&mut export.markdown),
+            source,
+            asset_bytes,
+        }
+    }
+
     pub(super) fn parse_inline(id: String, source: String) -> Result<Self> {
         let normalized = normalize_source(&source);
         let (fields, body) = frontmatter(&normalized)?;

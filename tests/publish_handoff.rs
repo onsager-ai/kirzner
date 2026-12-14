@@ -2311,3 +2311,117 @@ async fn cli_lists_supported_platforms_for_an_unknown_target() {
     ));
     assert!(!out.exists());
 }
+
+#[tokio::test]
+async fn versioned_export_cli_keeps_the_proposal_gate_and_packages_exact_editions() {
+    let fixture = Fixture::new().await;
+    let input = include_bytes!("fixtures/article-export/2026-01-01-synthetic-export.mdx");
+    let png = include_bytes!("fixtures/article-export/synthetic-pixel.png");
+    let edition = "2026-01-01-synthetic-export";
+    let source = fixture.dir.0.join(format!("{edition}.mdx"));
+    fs::write(&source, input).unwrap();
+    for file in ["cover.png", "ledger.png", "body.png"] {
+        fs::write(fixture.dir.0.join(file), png).unwrap();
+    }
+    let plan_file = fixture.dir.0.join("edition.json");
+    let out = fixture.dir.0.join("export");
+    let pin = |reference: &str| {
+        serde_json::json!({
+            "reference": reference,
+            "file": reference,
+            "sha256": format!("{:x}", Sha256::digest(png))
+        })
+    };
+    let mut plan = serde_json::json!({
+        "renderer": "kirzner-article-html/1",
+        "profile": "wechat_oa/1",
+        "locale": "zh",
+        "edition": edition,
+        "source_sha256": format!("{:x}", Sha256::digest(input)),
+        "table_figures": true,
+        "wechat_links": {"/blog/another": "https://mp.weixin.qq.com/s/another"},
+        "images": {"cover": pin("cover.png"), "body": [pin("ledger.png"), pin("body.png")]},
+    });
+    let run = |platform: &str, version: &str, plan: &Value| {
+        fs::write(&plan_file, serde_json::to_vec(plan).unwrap()).unwrap();
+        fixture.cli(&[
+            OsStr::new("publish"),
+            OsStr::new("package"),
+            OsStr::new("--experiment"),
+            OsStr::new("experiment-1"),
+            OsStr::new("--version"),
+            OsStr::new(version),
+            OsStr::new("--article"),
+            source.as_os_str(),
+            OsStr::new("--platform"),
+            OsStr::new(platform),
+            OsStr::new("--out"),
+            out.as_os_str(),
+            OsStr::new("--export-plan"),
+            plan_file.as_os_str(),
+        ])
+    };
+    assert!(!run("wechat_oa", "1", &plan).status.success());
+    assert!(!out.exists());
+    fixture.decide(1, true).await;
+    fs::write(fixture.dir.0.join("ledger.png"), b"changed bytes").unwrap();
+    assert!(!run("wechat_oa", "1", &plan).status.success());
+    assert!(!out.exists());
+    fs::write(fixture.dir.0.join("ledger.png"), png).unwrap();
+
+    let wechat = stdout(run("wechat_oa", "1", &plan));
+    assert_eq!(stdout(run("wechat_oa", "1", &plan)), wechat);
+    let mut fields = wechat.splitn(3, ' ');
+    let _attempt = fields.next().unwrap();
+    let digest = fields.next().unwrap();
+    let wechat_dir = Path::new(fields.next().unwrap().trim());
+    let receipt: Value =
+        serde_json::from_slice(&fs::read(wechat_dir.join("export.json")).unwrap()).unwrap();
+    assert_eq!(receipt["edition"], edition);
+    assert_eq!(receipt["profile"], "wechat_oa/1");
+    assert_eq!(receipt["body"][0]["reference"], "ledger.png");
+    assert_eq!(fs::read(wechat_dir.join("assets/002.png")).unwrap(), png);
+    let contract: Value =
+        serde_json::from_slice(&fs::read(wechat_dir.join("supervised-draft.json")).unwrap())
+            .unwrap();
+    assert_eq!(contract["package_digest"], digest);
+    assert_eq!(contract["auto_submit"], false);
+
+    assert!(!run("x_article", "1", &plan).status.success());
+    plan["profile"] = "x_article/1".into();
+    let x = stdout(run("x_article", "1", &plan));
+    let mut fields = x.splitn(3, ' ');
+    fields.next();
+    assert_ne!(fields.next().unwrap(), digest);
+    let x_dir = Path::new(fields.next().unwrap().trim());
+    assert!(!x_dir.join("supervised-draft.json").exists());
+
+    if let Some(destination) = std::env::var_os("KIRZNER_ARTICLE_EXPORT_BROWSER_DIR") {
+        let destination = Path::new(&destination);
+        for (platform, source) in [("wechat", wechat_dir), ("x", x_dir)] {
+            let target = destination.join(platform);
+            fs::create_dir_all(target.join("assets")).unwrap();
+            fs::copy(source.join("article.html"), target.join("article.html")).unwrap();
+            fs::copy(source.join("assets/001.png"), target.join("assets/001.png")).unwrap();
+        }
+    }
+
+    plan["profile"] = "wechat_oa/1".into();
+    plan["table_figures"] = false.into();
+    plan["images"]["body"] = serde_json::json!([pin("body.png")]);
+    let normal_tables = stdout(run("wechat_oa", "1", &plan));
+    assert_ne!(normal_tables.split_whitespace().nth(1).unwrap(), digest);
+    fixture
+        .apply(Command::ReviseProposal {
+            experiment_id: "experiment-1".into(),
+            proposal: proposal("Draft two"),
+        })
+        .await;
+    assert!(!run("wechat_oa", "1", &plan).status.success());
+    fixture.decide(2, true).await;
+    let revised = stdout(run("wechat_oa", "2", &plan));
+    assert_ne!(
+        revised.split_whitespace().nth(1),
+        normal_tables.split_whitespace().nth(1)
+    );
+}

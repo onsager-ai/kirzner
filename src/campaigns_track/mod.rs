@@ -17,6 +17,7 @@ pub use publish_x::{
 };
 
 use assets::{Asset, PublicAsset, StoredAsset, valid_digest};
+pub(crate) use assets::{image_header, read_image};
 use manifest::{Manifest, validate_url};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
