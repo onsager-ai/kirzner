@@ -554,16 +554,24 @@ async fn package_with_plan(
     request: PackageRequest<'_>,
     plan: Option<&Path>,
 ) -> Result<Packaged> {
-    let mut workspace = store.load_workspace(LOCAL_WORKSPACE_ID).await?;
-    let experiment = authorized_package(&workspace, request.experiment_id, request.version)?;
-    let article;
-    let bundle = if let Some(plan_path) = plan {
+    let (adapter, edition_plan): (&dyn PublisherAdapter, _) = if let Some(plan_path) = plan {
         let plan = edition::read_plan(plan_path)?;
         if request.platform != plan.profile.platform() {
             return Err(invalid(
                 "Package platform does not match the export plan profile",
             ));
         }
+        (
+            platforms::edition_adapter(plan.profile),
+            Some((plan_path, plan)),
+        )
+    } else {
+        (platforms::lookup(request.platform)?, None)
+    };
+    let mut workspace = store.load_workspace(LOCAL_WORKSPACE_ID).await?;
+    let experiment = authorized_package(&workspace, request.experiment_id, request.version)?;
+    let article;
+    let bundle = if let Some((plan_path, plan)) = edition_plan {
         let path = Path::new(request.article);
         if path.file_stem() != Some(OsStr::new(&plan.edition)) {
             return Err(invalid(
@@ -579,14 +587,8 @@ async fn package_with_plan(
             edition::read_local_image(directory, file)
         })?;
         article = Article::from_edition(source, &mut export);
-        Bundle::build_edition(
-            &article,
-            platforms::edition_adapter(plan.profile),
-            request.version,
-            export,
-        )?
+        Bundle::build_edition(&article, adapter, request.version, export)?
     } else {
-        let adapter = platforms::lookup(request.platform)?;
         article = match workspace
             .articles
             .iter()
