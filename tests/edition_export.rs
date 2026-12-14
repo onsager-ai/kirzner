@@ -153,19 +153,35 @@ title: Synthetic ordinary figure
     <img src="fenced.png" alt="Literal fenced code" />
 </figure>
 ```
+
+10. A listed figure
+
+    <figure>
+        <img src="body.png" alt="Listed image" />
+    </figure>
 "#;
     for profile in ["wechat_oa/1", "x_article/1"] {
         let mut plan = plan(profile, "en", false);
         plan.source_sha256 = sha(source.as_bytes());
         plan.images.cover = None;
+        plan.images.body.push(plan.images.body[0].clone());
         let result = render(source.as_bytes(), &plan, |file| {
             assert_eq!(file, "body.png");
             Ok(PNG.to_vec())
         })
         .unwrap();
-        assert_eq!(result.images.len(), 1);
+        assert_eq!(result.images.len(), 2);
         assert_eq!(result.images[0].alt, "Figure & caption");
+        assert_eq!(result.images[1].alt, "Listed image");
         assert!(result.body_html.contains("A caption."));
+        let (_, item_tail) = result.body_html.split_once("A listed figure").unwrap();
+        let (image, _) = item_tail.split_once("</li>").unwrap();
+        let attribute = if profile == "wechat_oa/1" {
+            "data-export-image=\"2\""
+        } else {
+            "data-export-marker=\"2\""
+        };
+        assert!(image.contains(attribute));
         for image in ["indented.png", "fenced.png"] {
             assert!(result.body_html.contains(&format!("src=&quot;{image}")));
         }

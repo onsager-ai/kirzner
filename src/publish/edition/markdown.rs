@@ -80,16 +80,37 @@ pub(super) fn prepare(body: &str, plan: &ExportPlan) -> Result<String> {
         ));
     }
     // Normalize images while their wrappers still establish a Markdown HTML block.
-    let body = rewrite(&body, &HTML_IMAGE, |matched, _| {
-        let fragment = scraper::Html::parse_fragment(matched);
+    let mut html_blocks = Parser::new_ext(&body, OPTIONS)
+        .into_offset_iter()
+        .filter_map(|(event, range)| matches!(event, Event::Start(Tag::HtmlBlock)).then_some(range))
+        .peekable();
+    let body = rewrite(&body, &HTML_IMAGE, |matched, parts| {
+        let image = matched.trim_start_matches([' ', '\t']);
+        let indent = matched.len() - image.len();
+        let image_start = parts.get(0).unwrap().start() + indent;
+        while html_blocks
+            .peek()
+            .is_some_and(|block| block.end <= image_start)
+        {
+            html_blocks.next();
+        }
+        let indent = html_blocks
+            .peek()
+            .filter(|block| block.contains(&image_start))
+            .map_or(indent, |block| {
+                // Keep the wrapper's Markdown indentation, such as that of a list item.
+                let line_start = body[..block.start]
+                    .rfind('\n')
+                    .map_or(0, |newline| newline + 1);
+                indent.min(block.start - line_start)
+            });
+        let fragment = scraper::Html::parse_fragment(image);
         fragment
             .select(&HTML_IMG_SELECTOR)
             .next()
             .and_then(|node| {
-                Some(image_markdown(
-                    node.attr("src")?,
-                    node.attr("alt").unwrap_or(""),
-                ))
+                let image = image_markdown(node.attr("src")?, node.attr("alt").unwrap_or(""));
+                Some(format!("{}{image}", &matched[..indent]))
             })
             .unwrap_or_else(|| matched.into())
     });
