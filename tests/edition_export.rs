@@ -141,42 +141,56 @@ fn ordinary_figures_consume_only_the_approved_image_and_leave_literal_code() {
     let source = r#"---
 title: Synthetic ordinary figure
 ---
-<figure>
-    <img src="body.png" alt="Figure &amp; caption" />
+<figure className="illustration" aria-label="Example">
+
+    <img alt="Figure &amp; caption" src="body.png" />
+
   <figcaption>A caption.</figcaption>
 </figure>
 
-    <img src="indented.png" alt="Literal indented code" />
+    <figure>
+
+        <img src="indented.png" alt="Literal indented code" />
+    </figure>
 
 ```html
 <figure>
+
     <img src="fenced.png" alt="Literal fenced code" />
 </figure>
 ```
 
+Use `<figure><img src="inline.png" /></figure>` in documentation.
+
 10. A listed figure
 
     <figure>
+
         <img src="listed.png" alt="Listed image" />
     </figure>
+
+![Markdown image](markdown.png)
 "#;
     for profile in ["wechat_oa/1", "x_article/1"] {
         let mut plan = plan(profile, "en", false);
         plan.source_sha256 = sha(source.as_bytes());
         plan.images.cover = None;
-        plan.images.body.push(ImagePin {
-            reference: "listed.png".into(),
-            file: "listed.png".into(),
-            sha256: sha(PNG),
-        });
+        plan.images
+            .body
+            .extend(["listed.png", "markdown.png"].map(|reference| ImagePin {
+                reference: reference.into(),
+                file: reference.into(),
+                sha256: sha(PNG),
+            }));
         let result = render(source.as_bytes(), &plan, |file| {
-            assert!(matches!(file, "body.png" | "listed.png"));
+            assert!(matches!(file, "body.png" | "listed.png" | "markdown.png"));
             Ok(PNG.to_vec())
         })
         .unwrap();
-        assert_eq!(result.images.len(), 2);
+        assert_eq!(result.images.len(), 3);
         assert_eq!(result.images[0].alt, "Figure & caption");
         assert_eq!(result.images[1].alt, "Listed image");
+        assert_eq!(result.images[2].alt, "Markdown image");
         assert!(result.body_html.contains("A caption."));
         let (_, item_tail) = result.body_html.split_once("A listed figure").unwrap();
         let (image, _) = item_tail.split_once("</li>").unwrap();
@@ -186,7 +200,7 @@ title: Synthetic ordinary figure
             "data-export-marker=\"2\""
         };
         assert!(image.contains(attribute));
-        for image in ["indented.png", "fenced.png"] {
+        for image in ["indented.png", "fenced.png", "inline.png"] {
             assert!(result.body_html.contains(&format!("src=&quot;{image}")));
         }
     }
@@ -194,15 +208,20 @@ title: Synthetic ordinary figure
 
 #[test]
 fn themed_ledger_figures_use_the_selected_pin_and_leave_code_intact() {
-    let figure = r#"<figure className="infographic-frame">
-  <div className="theme-figure-light">
-    <img src="light.png" width={20} height={30} alt="Light &amp; clear" />
+    let figure = r#"<figure aria-label="Scorecard" className="infographic-frame">
+
+  <div data-theme="light" className="theme-figure-light">
+
+    <img alt="Light &amp; clear" height={30} src="light.png" width={20} />
     <FigureZoomLink src="light.png" alt="Zoom" locale="en" />
   </div>
+
   <div className="theme-figure-dark">
+
     <img src="dark.png" width={20} height={30} alt="Dark &amp; clear" />
     <FigureZoomLink src="dark.png" alt="Zoom" locale="en" />
   </div>
+  <figcaption>Scorecard caption.</figcaption>
 </figure>"#;
     let indented = r#"    <img src="literal.png" alt="Code" />"#;
     let source = format!(
@@ -250,6 +269,7 @@ fn themed_ledger_figures_use_the_selected_pin_and_leave_code_intact() {
         assert_eq!(result.images[0].reference, reference);
         assert_eq!(result.images[0].alt, alt);
         assert_eq!(result.images[1].reference, "ledger.png");
+        assert!(result.body_html.contains("Scorecard caption."));
         assert!(!result.body_html.contains("<table"));
         assert!(result.body_html.contains("https://example.net/proof"));
         assert!(result.markdown.contains(indented));

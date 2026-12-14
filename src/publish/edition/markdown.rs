@@ -23,20 +23,15 @@ static FIGURES: LazyLock<Regex> = LazyLock::new(|| {
 });
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<!--.*?(?:-->|\z)|\{/\*.*?(?:\*/\}|\z)").unwrap());
-// The Docusaurus scorecard pairs two static images with duplicate zoom controls.
-// Match the entire figure before stripping wrappers, while its children are
-// still inside an HTML block rather than indented Markdown code.
-static THEMED_FIGURE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r#"(?m)^<figure className="infographic-frame">[ \t]*\n"#,
-        r#"  <div className="theme-figure-light">[ \t]*\n"#,
-        r#"    (?P<light><img src="[^"\n]+" width=\{[0-9]+\} height=\{[0-9]+\} alt="[^"\n]*" />)[ \t]*\n"#,
-        r#"    <FigureZoomLink [^\n]+ />[ \t]*\n  </div>[ \t]*\n"#,
-        r#"  <div className="theme-figure-dark">[ \t]*\n"#,
-        r#"    (?P<dark><img src="[^"\n]+" width=\{[0-9]+\} height=\{[0-9]+\} alt="[^"\n]*" />)[ \t]*\n"#,
-        r#"    <FigureZoomLink [^\n]+ />[ \t]*\n  </div>[ \t]*\n"#,
-        r#"</figure>[ \t]*$"#
-    ))
+static FIGURE_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)<(/?)figure(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>"#).unwrap());
+static FIGURE_DIV: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<div(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>.*?</div\s*>"#).unwrap()
+});
+static FIGURE_CHILD_INDENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?im)^([ \t]+)(</?(?:picture|figure|figcaption|div)\b|<(?:img|source|FigureZoomLink)\b)",
+    )
     .unwrap()
 });
 static MDX: LazyLock<Regex> = LazyLock::new(|| {
@@ -62,24 +57,8 @@ pub(super) fn prepare(body: &str, plan: &ExportPlan) -> Result<String> {
         body.to_owned()
     };
     let body = rewrite(&body, &COMMENTS, |_, _| String::new());
-    let mut missing_theme = false;
-    let body = rewrite(&body, &THEMED_FIGURE, |_, parts| {
-        let selected = match plan.figure_theme {
-            Some(FigureTheme::Light) => &parts["light"],
-            Some(FigureTheme::Dark) => &parts["dark"],
-            None => {
-                missing_theme = true;
-                return String::new();
-            }
-        };
-        format!("\n{selected}\n")
-    });
-    if missing_theme {
-        return Err(invalid(
-            "Themed figures require figure_theme: light or dark",
-        ));
-    }
-    // Normalize images while their wrappers still establish a Markdown HTML block.
+    let body = prepare_static_figures(&body, plan.figure_theme)?;
+    // Keep indentation for images in other HTML wrappers, such as <picture>.
     let mut html_blocks = Parser::new_ext(&body, OPTIONS)
         .into_offset_iter()
         .filter_map(|(event, range)| matches!(event, Event::Start(Tag::HtmlBlock)).then_some(range))
@@ -159,6 +138,101 @@ pub(super) fn prepare(body: &str, plan: &ExportPlan) -> Result<String> {
             .join("\n");
         format!("\n> **{icon} {title}**\n>\n{quoted}\n")
     }))
+}
+
+fn prepare_static_figures(body: &str, theme: Option<FigureTheme>) -> Result<String> {
+    let protected = code_ranges(body);
+    let mut code = protected.iter().peekable();
+    let mut tags = FIGURE_TAG.captures_iter(body).peekable();
+    let mut output = String::new();
+    let mut offset = 0;
+    while let Some(tag) = tags.next() {
+        let open = tag.get(0).unwrap();
+        while code.peek().is_some_and(|range| range.end <= open.start()) {
+            code.next();
+        }
+        if !tag[1].is_empty()
+            || code
+                .peek()
+                .is_some_and(|range| range.contains(&open.start()))
+        {
+            continue;
+        }
+        let Some(close) = tags.peek().filter(|next| !next[1].is_empty()) else {
+            continue;
+        };
+        let end = close.get(0).unwrap().end();
+        tags.next();
+
+        // The opening tag determines the Markdown context. Blank lines within
+        // the figure can make CommonMark classify its indented children as code.
+        let line_start = body[..open.start()].rfind('\n').map_or(0, |i| i + 1);
+        let indent = open.start() - line_start;
+        let mut figure = body[open.start()..end].to_owned();
+        if let Some(alternate) = alternate_theme(&figure, open.len(), theme)? {
+            figure.replace_range(alternate, "");
+        }
+        output.push_str(&body[offset..open.start()]);
+        output.push_str(
+            &FIGURE_CHILD_INDENT.replace_all(&figure, |parts: &Captures<'_>| {
+                format!("{}{}", &parts[1][..indent.min(parts[1].len())], &parts[2])
+            }),
+        );
+        offset = end;
+    }
+    output.push_str(&body[offset..]);
+    Ok(output)
+}
+
+fn alternate_theme(
+    figure: &str,
+    open_end: usize,
+    theme: Option<FigureTheme>,
+) -> Result<Option<Range<usize>>> {
+    let opening = scraper::Html::parse_fragment(&figure[..open_end]);
+    if !opening
+        .root_element()
+        .child_elements()
+        .any(|element| has_class(element, "infographic-frame"))
+    {
+        return Ok(None);
+    }
+
+    // The scorecard has two sibling divs, each holding one static image.
+    let mut light = None;
+    let mut dark = None;
+    for variant in FIGURE_DIV.find_iter(figure) {
+        let fragment = scraper::Html::parse_fragment(variant.as_str());
+        let Some(div) = fragment.root_element().child_elements().next() else {
+            continue;
+        };
+        if div.select(&HTML_IMG_SELECTOR).count() != 1 {
+            continue;
+        }
+        if has_class(div, "theme-figure-light") {
+            light = Some(variant.range());
+        }
+        if has_class(div, "theme-figure-dark") {
+            dark = Some(variant.range());
+        }
+    }
+    let (Some(light), Some(dark)) = (light, dark) else {
+        return Ok(None);
+    };
+    match theme {
+        Some(FigureTheme::Light) => Ok(Some(dark)),
+        Some(FigureTheme::Dark) => Ok(Some(light)),
+        None => Err(invalid(
+            "Themed figures require figure_theme: light or dark",
+        )),
+    }
+}
+
+fn has_class(element: scraper::ElementRef<'_>, name: &str) -> bool {
+    ["class", "classname"]
+        .into_iter()
+        .filter_map(|attr| element.attr(attr))
+        .any(|classes| classes.split_ascii_whitespace().any(|class| class == name))
 }
 
 fn code_ranges(body: &str) -> Vec<Range<usize>> {
