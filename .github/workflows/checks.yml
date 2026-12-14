@@ -39,6 +39,12 @@ jobs:
         env:
           KIRZNER_ARTICLE_EXPORT_BROWSER_DIR: ${{ runner.temp }}/article-export
       - run: npm --prefix frontend ci && npm --prefix frontend run build
+      - name: Install Chromium for browser regression checks
+        run: frontend/node_modules/.bin/playwright-core install --with-deps chromium
+      - name: Verify synthetic offline article exports in Chromium
+        env:
+          KIRZNER_ARTICLE_EXPORT_BROWSER_DIR: ${{ runner.temp }}/article-export
+        run: node frontend/tests/article-export.mjs
       - run: cargo build --release --locked --bin kirzner
       - name: CLI smoke and worked example
         run: |
@@ -52,13 +58,7 @@ jobs:
           curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 0 http://127.0.0.1:4318/api/health >/dev/null
           python3 scripts/worked_example.py --url http://127.0.0.1:4318 --result test-results/worked-example.json
       - name: Verify browser prefill with synthetic DOM fixtures
-        run: |
-          frontend/node_modules/.bin/playwright-core install --with-deps chromium
-          CHROMIUM_PATH="$(node -p 'require("./frontend/node_modules/playwright-core").chromium.executablePath()')" node scripts/verify-browser-prefill.mjs
-      - name: Verify synthetic offline article exports in Chromium
-        env:
-          KIRZNER_ARTICLE_EXPORT_BROWSER_DIR: ${{ runner.temp }}/article-export
-        run: node frontend/tests/article-export.mjs
+        run: CHROMIUM_PATH="$(node -p 'require("./frontend/node_modules/playwright-core").chromium.executablePath()')" node scripts/verify-browser-prefill.mjs
       - name: Verify audience gate with synthetic browser controls
         run: node scripts/release-gate/test-live-audience.mjs
       - name: Package tested release bundle

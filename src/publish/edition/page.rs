@@ -12,6 +12,15 @@ fn data_url(image: &ExportImage) -> String {
     )
 }
 
+fn download(image: &ExportImage, label: &str) -> String {
+    let filename = image.asset.path.rsplit('/').next().unwrap_or_default();
+    format!(
+        "<a download=\"{}\" href=\"{}\">{label}</a>",
+        escape(filename),
+        data_url(image),
+    )
+}
+
 pub(super) fn body_image(profile: ExportProfile, image: &ExportImage, index: usize) -> String {
     if profile == ExportProfile::WechatOa {
         format!(
@@ -83,9 +92,9 @@ pub(super) fn helper(
     controls.push_str("</dl>");
     if let Some(cover) = cover {
         write!(controls,
-            "<figure><img id=\"cover-preview\" src=\"{}\" alt=\"Cover preview\"><figcaption><a download href=\"{}\">Download cover</a> <button type=\"button\" id=\"copy-cover\">Copy cover</button></figcaption></figure>",
+            "<figure><img id=\"cover-preview\" src=\"{}\" alt=\"Cover preview\"><figcaption>{} <button type=\"button\" id=\"copy-cover\">Copy cover</button></figcaption></figure>",
             data_url(cover),
-            escape(&cover.asset.path),
+            download(cover, "Download cover"),
         ).unwrap();
     } else {
         controls.push_str("<p>No cover supplied.</p>");
@@ -100,9 +109,8 @@ pub(super) fn helper(
         for (index, image) in images.iter().enumerate() {
             write!(
                 controls,
-                "<li><a download href=\"{}\">Download image {}</a> {} </li>",
-                escape(&image.asset.path),
-                index + 1,
+                "<li>{} {}</li>",
+                download(image, &format!("Download image {}", index + 1)),
                 escape(&image.alt),
             )
             .unwrap();

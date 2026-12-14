@@ -94,6 +94,7 @@ try {
     const downloadEvent = page.waitForEvent('download')
     await page.getByRole('link', { name: 'Download cover' }).click()
     const download = await downloadEvent
+    assert.equal(download.suggestedFilename(), '001.png')
     assert.deepEqual(await readFile(await download.path()), await readFile(join(root, 'wechat', 'assets/001.png')))
 
     await page.goto(pathToFileURL(join(root, 'x', 'article.html')).href)

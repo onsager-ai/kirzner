@@ -81,9 +81,9 @@ The CLI writes an immutable package under
 `<article-id>/exports/<package-digest>/<platform>/`. The digest binds the
 proposal version, raw source hash, selected edition and locale, renderer
 and profile versions, table figure setting, receipts for approved image
-placements, and output files. Keep `article.html` with its `assets/`
-directory for cover and image downloads. Open the file locally to review
-and copy the body and the available metadata. WeChat body images are shown
+placements, and output files. Open `article.html` locally to review and
+copy the body and the available metadata. The helper embeds verified cover
+and image downloads. The same media files are also in `assets/`. WeChat body images are shown
 in the local preview. X Article emits numbered markers with the matching
 upload files. If an editor removes an image during paste, upload its packaged
 file manually.
