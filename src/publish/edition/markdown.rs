@@ -217,8 +217,8 @@ fn replace_figures(body: &str) -> Result<String> {
                 })?;
             writeln!(output, "{}\n", image_markdown(reference, alt)).unwrap();
         }
-        // Keep table citations after its figures. The renderer applies the
-        // profile's normal link policy and reference numbering to this list.
+        // Keep table citations in standalone paragraphs so subsequent
+        // indented code keeps its meaning under CommonMark.
         let table_source = &remainder[table.clone()];
         let events = Parser::new_ext(table_source, OPTIONS).collect::<Vec<_>>();
         let mut events = events.iter();
@@ -230,7 +230,7 @@ fn replace_figures(body: &str) -> Result<String> {
                     .filter_map(text_event)
                     .collect();
                 let label = escape(&label).replace('[', "&#91;").replace(']', "&#93;");
-                writeln!(output, "- [{label}](<{}>)", escape(dest_url)).unwrap();
+                writeln!(output, "[{label}](<{}>)\n", escape(dest_url)).unwrap();
             }
         }
         output.push('\n');
