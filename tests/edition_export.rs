@@ -241,17 +241,35 @@ title: Synthetic figure with examples
 > ~~~html
 >     <img src="literal-outside.png" />
 > ~~~
+
+> <figure>
+>   <figcaption>
+> ```html
+>     </figure>
+>     <img src="literal-quoted.png" />
+>     <!-- preserved sample comment -->
+> ```
+>   </figcaption>
+>
+>     <img src="after-sample.png" alt="Image after quoted code" />
+> </figure>
 "#;
     for profile in ["wechat_oa/1", "x_article/1"] {
         let mut plan = plan(profile, "en", false);
         plan.source_sha256 = sha(source.as_bytes());
         plan.images.cover = None;
+        plan.images.body.push(ImagePin {
+            reference: "after-sample.png".into(),
+            file: "after-sample.png".into(),
+            sha256: sha(PNG),
+        });
         let result = render(source.as_bytes(), &plan, |file| {
-            assert_eq!(file, "body.png");
+            assert!(matches!(file, "body.png" | "after-sample.png"));
             Ok(PNG.to_vec())
         })
         .unwrap_or_else(|error| panic!("{profile}: {error}"));
-        assert_eq!(result.images.len(), 1, "{profile}");
+        assert_eq!(result.images.len(), 2, "{profile}");
+        assert_eq!(result.images[1].reference, "after-sample.png");
         for line in [
             "    <img src=\"literal-backtick.png\" />",
             "    </figcaption>",
@@ -259,13 +277,21 @@ title: Synthetic figure with examples
             "        <img src=\"literal-tilde.png\" />",
             "      </figure>",
             ">     <img src=\"literal-outside.png\" />",
+            ">     </figure>",
+            ">     <img src=\"literal-quoted.png\" />",
+            ">     <!-- preserved sample comment -->",
         ] {
             assert!(
                 result.markdown.lines().any(|actual| actual == line),
                 "{profile}: {line}"
             );
         }
-        for name in ["literal-backtick", "literal-tilde", "literal-outside"] {
+        for name in [
+            "literal-backtick",
+            "literal-tilde",
+            "literal-outside",
+            "literal-quoted",
+        ] {
             assert!(
                 result.body_html.contains(&format!("src=&quot;{name}.png")),
                 "{profile}: {name}"

@@ -23,22 +23,20 @@ static FIGURES: LazyLock<Regex> = LazyLock::new(|| {
 });
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<!--.*?(?:-->|\z)|\{/\*.*?(?:\*/\}|\z)").unwrap());
-static FIGURE_TAG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)<(/?)figure(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>"#).unwrap());
 static FIGURE_DIV: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<div(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>.*?</div\s*>"#).unwrap()
 });
-static FIGURE_CHILD_INDENT: LazyLock<Regex> = LazyLock::new(|| {
+static STATIC_TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?im)^([ \t]+)(</?(?:picture|figure|figcaption|div)\b|<(?:img|source|FigureZoomLink)\b)",
+        r#"(?i)([ \t]*)(<(/?)(picture|figure|figcaption|div|img|source|FigureZoomLink)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*|/?)>)"#,
     )
     .unwrap()
 });
-static MDX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?sim)^[ \t]*import [^\n]*|^[ \t]*export [^\n]*|<FigureZoomLink\b[^>]*?/\s*>|</?(?:picture|figure|figcaption|div)\b[^>]*>|<source\b[^>]*>").unwrap()
+static MARKUP_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[ \t]*(?:>[ \t]?|(?:[-+*]|[0-9]{1,9}[.)])[ \t]+))*[ \t]*$").unwrap()
 });
-static HTML_IMAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?im)(?:^[ \t]*)?<img\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap());
+static MDX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?im)^[ \t]*(?:import|export) [^\n]*").unwrap());
 static HTML_IMG_SELECTOR: LazyLock<scraper::Selector> =
     LazyLock::new(|| scraper::Selector::parse("img").unwrap());
 static DETAILS: LazyLock<Regex> = LazyLock::new(|| {
@@ -56,43 +54,61 @@ pub(super) fn prepare(body: &str, plan: &ExportPlan) -> Result<String> {
     } else {
         body.to_owned()
     };
-    let body = rewrite(&body, &COMMENTS, |_, _| String::new());
+    let body = rewrite_outside(&body, &COMMENTS, &markup_code_ranges(&body), |_, _| {
+        String::new()
+    });
     let body = prepare_static_figures(&body, plan.figure_theme)?;
     // Keep indentation for images in other HTML wrappers, such as <picture>.
     let mut html_blocks = Parser::new_ext(&body, OPTIONS)
         .into_offset_iter()
         .filter_map(|(event, range)| matches!(event, Event::Start(Tag::HtmlBlock)).then_some(range))
         .peekable();
-    let body = rewrite(&body, &HTML_IMAGE, |matched, parts| {
-        let image = matched.trim_start_matches([' ', '\t']);
-        let indent = matched.len() - image.len();
-        let image_start = parts.get(0).unwrap().start() + indent;
-        while html_blocks
-            .peek()
-            .is_some_and(|block| block.end <= image_start)
-        {
-            html_blocks.next();
-        }
-        let indent = html_blocks
-            .peek()
-            .filter(|block| block.contains(&image_start))
-            .map_or(indent, |block| {
-                // Keep the wrapper's Markdown indentation, such as that of a list item.
-                let line_start = body[..block.start]
-                    .rfind('\n')
-                    .map_or(0, |newline| newline + 1);
-                indent.min(block.start - line_start)
-            });
-        let fragment = scraper::Html::parse_fragment(image);
-        fragment
-            .select(&HTML_IMG_SELECTOR)
-            .next()
-            .and_then(|node| {
-                let image = image_markdown(node.attr("src")?, node.attr("alt").unwrap_or(""));
-                Some(format!("{}{image}", &matched[..indent]))
-            })
-            .unwrap_or_else(|| matched.into())
-    });
+    let body = rewrite_outside(
+        &body,
+        &STATIC_TAG,
+        &markup_code_ranges(&body),
+        |matched, parts| {
+            let tag = parts.get(2).unwrap();
+            let name = &parts[4];
+            if !name.eq_ignore_ascii_case("img") {
+                return if name.eq_ignore_ascii_case("FigureZoomLink")
+                    && !tag.as_str()[..tag.len() - 1].trim_end().ends_with('/')
+                {
+                    matched.into()
+                } else {
+                    (&parts[1]).into()
+                };
+            }
+            if !parts[3].is_empty() {
+                return matched.into();
+            }
+            let image_start = tag.start();
+            while html_blocks
+                .peek()
+                .is_some_and(|block| block.end <= image_start)
+            {
+                html_blocks.next();
+            }
+            let indent = parts[1].len();
+            let excess = html_blocks
+                .peek()
+                .filter(|block| block.contains(&image_start))
+                .and_then(|block| markup_prefix(&body, block.start))
+                .map_or(0, |prefix| excess_indent(&body, image_start, prefix.len()));
+            let fragment = scraper::Html::parse_fragment(tag.as_str());
+            fragment
+                .select(&HTML_IMG_SELECTOR)
+                .next()
+                .and_then(|node| {
+                    let image = image_markdown(node.attr("src")?, node.attr("alt").unwrap_or(""));
+                    Some(format!(
+                        "{}{image}",
+                        &matched[..indent - excess.min(indent)]
+                    ))
+                })
+                .unwrap_or_else(|| matched.into())
+        },
+    );
     let body = rewrite(&body, &MDX, |_, _| String::new());
     let body = rewrite(&body, &DETAILS, |_, parts| {
         let title = parts
@@ -141,47 +157,124 @@ pub(super) fn prepare(body: &str, plan: &ExportPlan) -> Result<String> {
 }
 
 fn prepare_static_figures(body: &str, theme: Option<FigureTheme>) -> Result<String> {
-    let protected = code_ranges(body);
-    let mut code = protected.iter().peekable();
-    let mut tags = FIGURE_TAG.captures_iter(body).peekable();
+    let layout = markup_projection(body);
+    let mut code = Vec::new();
+    let mut literal = Vec::new();
+    let mut containers = Vec::new();
+    for (event, range) in Parser::new_ext(&layout, OPTIONS).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => code.push(range),
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) | Event::Code(_) => {
+                code.push(range.clone());
+                literal.push(range);
+            }
+            Event::Start(Tag::BlockQuote(_) | Tag::Item) => containers.push(range),
+            _ => {}
+        }
+    }
+    // The contents of samples cannot supply figure boundaries or theme variants.
+    let mut structural = body.as_bytes().to_vec();
+    for range in literal {
+        for byte in &mut structural[range] {
+            if !matches!(*byte, b'\n' | b'\r') {
+                *byte = b' ';
+            }
+        }
+    }
+    let structural = String::from_utf8(structural).unwrap();
+    let mut tags = STATIC_TAG
+        .captures_iter(&structural)
+        .filter(|tag| tag[4].eq_ignore_ascii_case("figure"))
+        .peekable();
     let mut output = String::new();
     let mut offset = 0;
     while let Some(tag) = tags.next() {
-        let open = tag.get(0).unwrap();
-        while code.peek().is_some_and(|range| range.end <= open.start()) {
-            code.next();
-        }
-        if !tag[1].is_empty()
-            || code
-                .peek()
-                .is_some_and(|range| range.contains(&open.start()))
-        {
+        let open = tag.get(2).unwrap();
+        if !tag[3].is_empty() || in_range(&code, open.start()) {
             continue;
         }
-        let Some(close) = tags.peek().filter(|next| !next[1].is_empty()) else {
+        let Some(close) = tags.peek().filter(|next| !next[3].is_empty()) else {
             continue;
         };
-        let end = close.get(0).unwrap().end();
+        let close = close.get(2).unwrap();
+        let context = |start| {
+            containers[..containers.partition_point(|range| range.start <= start)]
+                .iter()
+                .rfind(|range| range.contains(&start))
+        };
+        let figure_context = context(open.start());
+        if figure_context != context(close.start()) {
+            continue;
+        }
+        let end = close.end();
         tags.next();
 
-        // The opening tag determines the Markdown context. Blank lines within
-        // the figure can make CommonMark classify its indented children as code.
-        let line_start = body[..open.start()].rfind('\n').map_or(0, |i| i + 1);
-        let indent = open.start() - line_start;
-        let mut figure = body[open.start()..end].to_owned();
-        if let Some(alternate) = alternate_theme(&figure, open.len(), theme)? {
-            figure.replace_range(alternate, "");
-        }
+        let figure = &structural[open.start()..end];
+        let alternate = alternate_theme(figure, open.len(), theme)?
+            .map(|range| open.start() + range.start..open.start() + range.end);
+        let indent = markup_prefix(body, open.start()).map(str::len);
         output.push_str(&body[offset..open.start()]);
-        output.push_str(
-            &FIGURE_CHILD_INDENT.replace_all(&figure, |parts: &Captures<'_>| {
-                format!("{}{}", &parts[1][..indent.min(parts[1].len())], &parts[2])
-            }),
-        );
+        offset = open.start();
+        for parts in STATIC_TAG.captures_iter(figure) {
+            let tag_start = open.start() + parts.get(2).unwrap().start();
+            if tag_start < offset {
+                continue;
+            }
+            if let Some(alternate) = &alternate
+                && alternate.contains(&tag_start)
+            {
+                output.push_str(&body[offset..alternate.start]);
+                offset = alternate.end;
+                continue;
+            }
+            // Blank lines can make HTML indentation look like indented code.
+            // In the same Markdown container, only reduce padding before tags.
+            if let Some(indent) = indent
+                && context(tag_start) == figure_context
+            {
+                let excess = excess_indent(body, tag_start, indent);
+                output.push_str(&body[offset..(tag_start - excess).max(offset)]);
+                offset = tag_start;
+            }
+        }
+        output.push_str(&body[offset..end]);
         offset = end;
     }
     output.push_str(&body[offset..]);
     Ok(output)
+}
+
+// Preserve the Markdown prefix and byte offsets while letting CommonMark see
+// fences that a raw HTML block would otherwise absorb.
+fn markup_projection(body: &str) -> String {
+    STATIC_TAG
+        .replace_all(body, |parts: &Captures<'_>| {
+            let text: String = parts[2]
+                .bytes()
+                .map(|byte| match byte {
+                    b'\r' | b'\n' => char::from(byte),
+                    _ => 'x',
+                })
+                .collect();
+            format!("{}{text}", &parts[1])
+        })
+        .into_owned()
+}
+
+fn markup_prefix(body: &str, start: usize) -> Option<&str> {
+    let line = body[..start].rsplit('\n').next().unwrap();
+    MARKUP_PREFIX.is_match(line).then(|| {
+        // The quote marker consumes one optional space before its contents.
+        line.rsplit_once('>').map_or(line, |(_, rest)| {
+            rest.strip_prefix([' ', '\t']).unwrap_or(rest)
+        })
+    })
+}
+
+fn excess_indent(body: &str, start: usize, indent: usize) -> usize {
+    markup_prefix(body, start)
+        .filter(|prefix| prefix.trim_matches([' ', '\t']).is_empty())
+        .map_or(0, |prefix| prefix.len().saturating_sub(indent))
 }
 
 fn alternate_theme(
@@ -244,29 +337,37 @@ fn code_ranges(body: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+fn markup_code_ranges(body: &str) -> Vec<Range<usize>> {
+    code_ranges(&markup_projection(body))
+}
+
+fn in_range(ranges: &[Range<usize>], offset: usize) -> bool {
+    ranges
+        .get(ranges.partition_point(|range| range.end <= offset))
+        .is_some_and(|range| range.contains(&offset))
+}
+
 // CommonMark identifies quoted, nested, fenced and indented code. Keep the
 // source transforms out of those spans, including quotes inside a fence.
 fn rewrite(
     body: &str,
     pattern: &Regex,
+    replacement: impl FnMut(&str, &Captures<'_>) -> String,
+) -> String {
+    rewrite_outside(body, pattern, &code_ranges(body), replacement)
+}
+
+fn rewrite_outside(
+    body: &str,
+    pattern: &Regex,
+    protected: &[Range<usize>],
     mut replacement: impl FnMut(&str, &Captures<'_>) -> String,
 ) -> String {
-    let protected = code_ranges(body);
-    let mut ranges = protected.iter().peekable();
     pattern
         .replace_all(body, |parts: &Captures<'_>| {
             let whole = parts.get(0).unwrap();
-            while ranges
-                .peek()
-                .is_some_and(|range| range.end <= whole.start())
-            {
-                ranges.next();
-            }
             let content_start = whole.end() - whole.as_str().trim_start_matches([' ', '\t']).len();
-            if ranges
-                .peek()
-                .is_some_and(|range| range.contains(&content_start))
-            {
+            if in_range(protected, content_start) {
                 whole.as_str().into()
             } else {
                 replacement(whole.as_str(), parts)
@@ -282,7 +383,7 @@ fn image_markdown(reference: &str, alt: &str) -> String {
 }
 
 fn replace_figures(body: &str) -> Result<String> {
-    let protected = code_ranges(body);
+    let protected = markup_code_ranges(body);
     let directives: Vec<_> = FIGURES
         .captures_iter(body)
         .filter(|directive| {
