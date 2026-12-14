@@ -1,4 +1,4 @@
-use kirzner::publish::edition::{ArticleExport, ExportPlan, render};
+use kirzner::publish::edition::{ArticleExport, ExportPlan, FigureTheme, render};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -97,6 +97,131 @@ fn x_articles_use_localized_footers_upload_markers_and_paste_friendly_blocks() {
         assert!(!html.contains("ledger.png"));
         assert!(!html.contains(">\n<"));
         assert!(html.contains("href=\"https://example.net/citation\""));
+    }
+}
+
+#[test]
+fn themed_ledger_figures_use_the_selected_pin_and_leave_code_intact() {
+    let figure = r#"<figure className="infographic-frame">
+  <div className="theme-figure-light">
+    <img src="light.png" width={20} height={30} alt="Light &amp; clear" />
+    <FigureZoomLink src="light.png" alt="Zoom" locale="en" />
+  </div>
+  <div className="theme-figure-dark">
+    <img src="dark.png" width={20} height={30} alt="Dark &amp; clear" />
+    <FigureZoomLink src="dark.png" alt="Zoom" locale="en" />
+  </div>
+</figure>"#;
+    let indented = r#"    <img src="literal.png" alt="Code" />"#;
+    let source = format!(
+        "---\ntitle: Synthetic ledger\n---\n\
+         import FigureZoomLink from './zoom';\n\n\
+         {figure}\n\n\
+         {{/* export-table-figures: ledger.png | Ledger */}}\n\
+         | Item | Evidence |\n| --- | --- |\n| Test | [Citation](https://example.net/proof) |\n\n\
+         {indented}\n\n\
+         ~~~mdx\n{figure}\n~~~\n"
+    );
+    let mut plan = plan("wechat_oa/1", "zh", true);
+    plan.source_sha256 = sha(source.as_bytes());
+    plan.images.cover = None;
+    plan.images.body.rotate_right(1);
+    let export = |plan: &ExportPlan| render(source.as_bytes(), plan, |_| Ok(PNG.to_vec()));
+    assert!(
+        export(&plan)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("require figure_theme")
+    );
+    for (theme, name, alt) in [
+        (FigureTheme::Light, "light", "Light & clear"),
+        (FigureTheme::Dark, "dark", "Dark & clear"),
+    ] {
+        let reference = format!("{name}.png");
+        plan.figure_theme = Some(theme);
+        assert!(
+            export(&plan)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("Invalid approved image reference")
+        );
+        plan.images.body[0].reference.clone_from(&reference);
+        plan.images.body[0].file.clone_from(&reference);
+        let result = render(source.as_bytes(), &plan, |file| {
+            assert!(file == reference || file == "ledger.png");
+            Ok(PNG.to_vec())
+        })
+        .unwrap();
+        assert_eq!(result.images.len(), 2);
+        assert_eq!(result.images[0].reference, reference);
+        assert_eq!(result.images[0].alt, alt);
+        assert_eq!(result.images[1].reference, "ledger.png");
+        assert!(!result.body_html.contains("<table"));
+        assert!(result.body_html.contains("https://example.net/proof"));
+        assert!(result.markdown.contains(indented));
+        assert!(result.markdown.contains(&format!("~~~mdx\n{figure}\n~~~")));
+        assert_eq!(result.body_html.matches("<pre ").count(), 2);
+        let receipt: serde_json::Value = serde_json::from_slice(&result.manifest_json).unwrap();
+        assert_eq!(receipt["figure_theme"], name);
+        assert_eq!(receipt["body"][0]["reference"], reference);
+    }
+}
+
+#[test]
+fn one_plan_shape_keeps_code_tables_and_locale_specific_links() {
+    let source = r#"---
+title: Synthetic plan
+image: cover.png
+---
+Here are [a blog post](/blog/related?q=1#part), [a localized post](/zh/blog/local),
+[an absolute URL](https://example.org/blog/absolute), and [a site link](/about).
+
+:::warning Check the plan
+Review the options.
+:::
+
+| Option | Check |
+| --- | --- |
+| A | Ready |
+
+~~~js
+import mock from "./mock";
+export const snippet = '<img src="example.png" />';
+~~~
+
+    <img src="literal.png" alt="Code" />
+"#;
+    let mut plan = plan("wechat_oa/1", "zh", false);
+    plan.source_sha256 = sha(source.as_bytes());
+    plan.images.body.clear();
+    plan.original_url = Some("https://example.org/en/blog/one-plan".into());
+    let wechat = render(source.as_bytes(), &plan, |_| Ok(PNG.to_vec())).unwrap();
+    assert!(wechat.body_html.contains("<table "));
+    assert!(wechat.body_html.contains("overflow-x:auto"));
+    assert!(wechat.body_html.contains("⚠️ Check the plan</strong>"));
+    assert_eq!(wechat.body_html.matches("<pre ").count(), 2);
+    assert!(wechat.markdown.contains("import mock from \"./mock\";"));
+    assert!(
+        wechat
+            .markdown
+            .contains(r#"export const snippet = '<img src="example.png" />';"#)
+    );
+    assert!(wechat.markdown.contains(r#"    <img src="literal.png""#));
+    assert_eq!(wechat.cover.unwrap().reference, "cover.png");
+
+    for (locale, path) in [("en", "/blog/related"), ("zh", "/zh/blog/related")] {
+        let mut x_plan = self::plan("x_article/1", locale, false);
+        x_plan.source_sha256.clone_from(&plan.source_sha256);
+        x_plan.original_url.clone_from(&plan.original_url);
+        x_plan.images.body.clear();
+        let x = render(source.as_bytes(), &x_plan, |_| Ok(PNG.to_vec())).unwrap();
+        let html = x.body_html;
+        assert!(html.contains(&format!("href=\"https://example.org{path}?q=1#part\"")));
+        assert!(html.contains("href=\"https://example.org/zh/blog/local\""));
+        assert!(html.contains("href=\"https://example.org/blog/absolute\""));
+        assert!(html.contains("href=\"https://example.org/about\""));
     }
 }
 

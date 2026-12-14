@@ -1,10 +1,10 @@
 [
   {
-    "commit": "69e7e0d9483b15bf96d3093edbada29634bd5ed6",
+    "commit": "43d29d67514b92ad6d857ea6d85a4de33df7cf80",
     "edition": "2026-12-08-nine-months-later-grading-my-2026-ai-agent-predictions",
     "locales": {
       "en": {
-        "source_sha256": "7c0cec879dfd8887c395b540d694d9a2f565e23a16f2abc94704351cec8f426c",
+        "source_sha256": "24ae7fcbe40b23c4203e7a05acfed8c7649ef1b78de6b1fb69922bbaf11bef43",
         "outputs": {
           "wechat": null,
           "x": {
@@ -47,11 +47,13 @@
           "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/assessment-en-1280.png": "20b633c7199ff555e774eeb26a4e0dd1eb51a3e3b2f64ee739f775f23694931a",
           "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/cover.png": "93cbed7e0062d072c638919b1d1b1454b800e57d2f371e83428f0cef4bb51437",
           "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/landscape-en-1280.png": "a354c02f8c2e986dd8e54ad106befcd71d0526c45945e4f14d298d1880ab4a82",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/scorecard-infographic-en-dark.png": "1d4df4838e9b9720c1d16fa253518a95950e8c6be897434a04821ff7e82cebe5",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/scorecard-infographic-en-light.png": "d58841bfb5939c6321c36b06a86f8e8be5fbd10119526b231b5ff2162afe3ce7",
           "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/tools-en-1280.png": "153f0c02f50608ae1c13bacf371eb07e15cbf84394d81aa499afa8049c0b14fa"
         }
       },
       "zh": {
-        "source_sha256": "811fdf715f038aeb5527e135e83527c48ec2c4b864921003d2502150a455aad3",
+        "source_sha256": "b8a91537d06a0bd8bf43561a110752dc9731bdcb6e213f64389a05835e09a862",
         "outputs": {
           "wechat": {
             "sha256": "a2aaa6c8e5a83ae67a0d46967060c74432c65b00b24fd378f968eab973abbe80",
@@ -94,6 +96,8 @@
           "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/assessment-zh-1280.png": "93ac2a9ad67160e7ec6ba87d5cd098e4d46a9a6f75a1b6ca78561d30b2fc9839",
           "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/cover.png": "93cbed7e0062d072c638919b1d1b1454b800e57d2f371e83428f0cef4bb51437",
           "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/landscape-zh-1280.png": "f1025e3d70b985ffce98a2ce3f4dfbcad69a2135eb9c0a4b6dfc8b9bb51e8cbd",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/scorecard-infographic-zh-dark.png": "f1524bde871e9337430044d961162c4e1d4e202e150a5d67d8f73427cc83bc55",
+          "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/scorecard-infographic-zh-light.png": "e1f044180f485850e125915c469930a88ad25218d411529f8a46ae43ab667bd8",
           "/img/blog/nine-months-later-grading-my-2026-ai-agent-predictions/tools-zh-1280.png": "ca7fad203f1f22aa3b6a168ce80fce2f177ebb919e70054af3dad57714f44323"
         }
       }
@@ -109,7 +113,9 @@
           "wechat": null,
           "x": null
         },
-        "media_sha256": {}
+        "media_sha256": {
+          "/img/blog/run-agent-workbench-on-one-plan/cover.png": "d02804b3e09c0d52bb50440208eb31de2ea07a70b094843c3a606f05c8bf069e"
+        }
       },
       "zh": {
         "source_sha256": "f1502f1e6349c07a24eeb787596194bec633185112f3ef71927f2dbb0aafbe44",

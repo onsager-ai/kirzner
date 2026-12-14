@@ -38,6 +38,13 @@ pub enum Locale {
     Zh,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FigureTheme {
+    Light,
+    Dark,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportPlan {
@@ -52,6 +59,8 @@ pub struct ExportPlan {
     pub author: Option<String>,
     #[serde(default)]
     pub table_figures: bool,
+    #[serde(default)]
+    pub figure_theme: Option<FigureTheme>,
     #[serde(default)]
     pub wechat_links: BTreeMap<String, String>,
     pub images: ApprovedImages,
@@ -170,6 +179,8 @@ struct Receipt<'a> {
     source_sha256: &'a str,
     original_url: Option<&'a str>,
     table_figures: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    figure_theme: Option<FigureTheme>,
     wechat_links: &'a BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wechat_body_size: Option<WechatBodySize>,
@@ -279,7 +290,7 @@ pub fn render(
             ));
         }
     };
-    let markdown = markdown::prepare(body, plan.table_figures, plan.locale)?;
+    let markdown = markdown::prepare(body, plan)?;
     let mut images = Vec::new();
     let mut image = |reference: &str, alt: &str| {
         let index = images.len();
@@ -336,6 +347,7 @@ pub fn render(
         source_sha256: &plan.source_sha256,
         original_url: original.as_ref().map(Url::as_str),
         table_figures: plan.table_figures,
+        figure_theme: plan.figure_theme,
         wechat_links: &links,
         wechat_body_size,
         cover: cover.as_ref().map(ImageReceipt::from),

@@ -1,4 +1,6 @@
-use super::{ExportPlan, ExportProfile, Locale, Result, escape, invalid, web_url, wechat_url};
+use super::{
+    ExportPlan, ExportProfile, FigureTheme, Locale, Result, escape, invalid, web_url, wechat_url,
+};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
 use regex::{Captures, Regex};
 use std::{collections::BTreeMap, fmt::Write as _, ops::Range, sync::LazyLock};
@@ -20,6 +22,22 @@ static FIGURES: LazyLock<Regex> = LazyLock::new(|| {
 });
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<!--.*?(?:-->|\z)|\{/\*.*?(?:\*/\}|\z)").unwrap());
+// The Docusaurus scorecard pairs two static images with duplicate zoom controls.
+// Match the entire figure before stripping wrappers, while its children are
+// still inside an HTML block rather than indented Markdown code.
+static THEMED_FIGURE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?m)^<figure className="infographic-frame">[ \t]*\n"#,
+        r#"  <div className="theme-figure-light">[ \t]*\n"#,
+        r#"    (?P<light><img src="[^"\n]+" width=\{[0-9]+\} height=\{[0-9]+\} alt="[^"\n]*" />)[ \t]*\n"#,
+        r#"    <FigureZoomLink [^\n]+ />[ \t]*\n  </div>[ \t]*\n"#,
+        r#"  <div className="theme-figure-dark">[ \t]*\n"#,
+        r#"    (?P<dark><img src="[^"\n]+" width=\{[0-9]+\} height=\{[0-9]+\} alt="[^"\n]*" />)[ \t]*\n"#,
+        r#"    <FigureZoomLink [^\n]+ />[ \t]*\n  </div>[ \t]*\n"#,
+        r#"</figure>[ \t]*$"#
+    ))
+    .unwrap()
+});
 static MDX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?sim)^[ \t]*import [^\n]*|^[ \t]*export [^\n]*|<FigureZoomLink\b[^>]*?/\s*>|</?(?:picture|figure|figcaption|div)\b[^>]*>|<source\b[^>]*>").unwrap()
 });
@@ -36,13 +54,30 @@ static ADMONITION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?ms)^:::(tip|info|warning|danger|note|caution)(?:[ \t]+([^\n]+?))?[ \t]*\n(.*?)^:::[ \t]*$").unwrap()
 });
 
-pub(super) fn prepare(body: &str, figures: bool, locale: Locale) -> Result<String> {
-    let body = if figures {
+pub(super) fn prepare(body: &str, plan: &ExportPlan) -> Result<String> {
+    let body = if plan.table_figures {
         replace_figures(body)?
     } else {
         body.to_owned()
     };
     let body = rewrite(&body, &COMMENTS, |_, _| String::new());
+    let mut missing_theme = false;
+    let body = rewrite(&body, &THEMED_FIGURE, |_, parts| {
+        let selected = match plan.figure_theme {
+            Some(FigureTheme::Light) => &parts["light"],
+            Some(FigureTheme::Dark) => &parts["dark"],
+            None => {
+                missing_theme = true;
+                return String::new();
+            }
+        };
+        format!("\n{selected}\n")
+    });
+    if missing_theme {
+        return Err(invalid(
+            "Themed figures require figure_theme: light or dark",
+        ));
+    }
     let body = rewrite(&body, &MDX, |_, _| String::new());
     let body = rewrite(&body, &HTML_IMAGE, |matched, _| {
         let fragment = scraper::Html::parse_fragment(matched);
@@ -65,7 +100,7 @@ pub(super) fn prepare(body: &str, figures: bool, locale: Locale) -> Result<Strin
             .map_or("", |part| part.as_str());
         format!("\n## {}\n\n{}\n", title.trim(), parts[4].trim())
     });
-    let body = if locale == Locale::Zh {
+    let body = if plan.locale == Locale::Zh {
         rewrite(&body, &BOLD, |matched, parts| {
             parts.get(1).map_or_else(
                 || matched.into(),
@@ -569,13 +604,18 @@ impl<F: FnMut(&str, &str) -> Result<String>> Renderer<'_, F> {
             if destination.contains('\\') || destination.chars().any(char::is_control) {
                 return None;
             }
-            let resolved = original
-                .join(
-                    destination
-                        .strip_prefix("pathname://")
-                        .unwrap_or(destination),
-                )
-                .ok()?;
+            let path = destination
+                .strip_prefix("pathname://")
+                .unwrap_or(destination);
+            let resolved = if self.plan.profile == ExportProfile::XArticle
+                && self.plan.locale == Locale::Zh
+                && destination.starts_with("/blog/")
+            {
+                original.join(&format!("/zh{path}"))
+            } else {
+                original.join(path)
+            }
+            .ok()?;
             web_url(resolved.as_str())
         });
         if self.wechat() {

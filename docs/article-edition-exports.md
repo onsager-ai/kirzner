@@ -53,7 +53,10 @@ an X Article. The same interface accepts EN and ZH editions.
   `wechat_url` to map that original URL to its published WeChat article.
   For links to other editions, supply the original destinations and their
   published WeChat URLs under `wechat_links`. Other web links render as
-  numbered references on WeChat and as links in X Article.
+  numbered references on WeChat and as links in X Article. For X Article,
+  a root-relative `/blog/...` link resolves on the original site's origin,
+  with `/zh/blog/...` used for a ZH plan. Absolute and already localized
+  links keep their destinations.
 - The cover reference comes from `wechat_cover` for WeChat when provided,
   then `cover` or `image`. Set `images.cover` to `null` when the source
   has no cover. List every body image occurrence in order. Each
@@ -62,6 +65,12 @@ an X Article. The same interface accepts EN and ZH editions.
   The exporter checks reference, order, image format and exact bytes.
   This works with source references that are URLs when the approved
   counterpart has already been placed in the local plan folder.
+- A Docusaurus scorecard in an `infographic-frame` figure with
+  `theme-figure-light` and `theme-figure-dark` image and zoom pairs needs
+  `"figure_theme": "light"` or `"figure_theme": "dark"`. Pin the chosen
+  image once at the figure's position in `images.body`. The export uses
+  that image for every viewer, regardless of the helper's color scheme.
+  Omit the option for editions without these figures.
 - For a post that needs table figures, set `table_figures` to `true` in its
   plan and place `{/* export-table-figures: ledger.png | Figure caption */}`
   directly before the table. Separate multiple PNG references with
@@ -80,8 +89,8 @@ an X Article. The same interface accepts EN and ZH editions.
 The CLI writes an immutable package under
 `<article-id>/exports/<package-digest>/<platform>/`. The digest binds the
 proposal version, raw source hash, selected edition and locale, renderer
-and profile versions, table figure setting, receipts for approved image
-placements, and output files. Open `article.html` locally to review and
+and profile versions, table figure setting, selected figure theme, receipts
+for approved image placements, and output files. Open `article.html` locally to review and
 copy the body and the available metadata. The helper embeds verified cover
 and image downloads. The same media files are also in `assets/`. WeChat body images are shown
 in the local preview. X Article emits numbered markers with the matching
