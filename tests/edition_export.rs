@@ -207,6 +207,130 @@ Use `<figure><img src="inline.png" /></figure>` in documentation.
 }
 
 #[test]
+fn figures_preserve_fenced_samples_in_captions() {
+    let source = r#"---
+title: Synthetic figure with examples
+---
+<figure>
+
+    <img src="body.png" alt="Approved image" />
+
+  <figcaption>
+
+```html
+    <img src="literal-backtick.png" />
+    </figcaption>
+```
+
+  </figcaption>
+</figure>
+
+- A listed caption
+
+  <figure>
+
+    <figcaption>
+  ~~~html
+      <figure>
+        <img src="literal-tilde.png" />
+      </figure>
+  ~~~
+    </figcaption>
+  </figure>
+
+> ~~~html
+>     <img src="literal-outside.png" />
+> ~~~
+"#;
+    for profile in ["wechat_oa/1", "x_article/1"] {
+        let mut plan = plan(profile, "en", false);
+        plan.source_sha256 = sha(source.as_bytes());
+        plan.images.cover = None;
+        let result = render(source.as_bytes(), &plan, |file| {
+            assert_eq!(file, "body.png");
+            Ok(PNG.to_vec())
+        })
+        .unwrap_or_else(|error| panic!("{profile}: {error}"));
+        assert_eq!(result.images.len(), 1, "{profile}");
+        for line in [
+            "    <img src=\"literal-backtick.png\" />",
+            "    </figcaption>",
+            "      <figure>",
+            "        <img src=\"literal-tilde.png\" />",
+            "      </figure>",
+            ">     <img src=\"literal-outside.png\" />",
+        ] {
+            assert!(
+                result.markdown.lines().any(|actual| actual == line),
+                "{profile}: {line}"
+            );
+        }
+        for name in ["literal-backtick", "literal-tilde", "literal-outside"] {
+            assert!(
+                result.body_html.contains(&format!("src=&quot;{name}.png")),
+                "{profile}: {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn figures_keep_real_images_under_quote_and_list_prefixes() {
+    let source = r#"---
+title: Synthetic quoted figures
+---
+> <figure>
+>
+>     <img src="body.png" alt="Quoted image" />
+>
+>   <figcaption>Quoted caption with [a citation](https://example.org/proof).</figcaption>
+> </figure>
+
+10. A listed quote
+
+    > <figure>
+    >
+    >     <picture>
+    >         <img src="nested.png" alt="Nested image" />
+    >     </picture>
+    >
+    >   <figcaption>Nested caption.</figcaption>
+    > </figure>
+"#;
+    for profile in ["wechat_oa/1", "x_article/1"] {
+        let mut plan = plan(profile, "en", false);
+        plan.source_sha256 = sha(source.as_bytes());
+        plan.images.cover = None;
+        plan.images.body.push(ImagePin {
+            reference: "nested.png".into(),
+            file: "nested.png".into(),
+            sha256: sha(PNG),
+        });
+        let result = render(source.as_bytes(), &plan, |file| {
+            assert!(matches!(file, "body.png" | "nested.png"));
+            Ok(PNG.to_vec())
+        })
+        .unwrap_or_else(|error| panic!("{profile}: {error}"));
+        assert_eq!(result.images.len(), 2, "{profile}");
+        assert_eq!(result.images[0].alt, "Quoted image");
+        assert_eq!(result.images[1].alt, "Nested image");
+        let html = &result.body_html;
+        let (_, quoted) = html.split_once("<blockquote").unwrap();
+        assert!(
+            quoted
+                .split_once("</blockquote>")
+                .unwrap()
+                .0
+                .contains("Quoted caption")
+        );
+        let (_, listed) = html.split_once("A listed quote").unwrap();
+        let list_item = listed.split_once("</li>").unwrap().0;
+        assert!(list_item.contains("<blockquote") && list_item.contains("Nested caption."));
+        assert!(html.contains("https://example.org/proof"));
+    }
+}
+
+#[test]
 fn themed_ledger_figures_use_the_selected_pin_and_leave_code_intact() {
     let figure = r#"<figure aria-label="Scorecard" className="infographic-frame">
 
