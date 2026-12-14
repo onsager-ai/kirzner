@@ -1,14 +1,25 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 
 const root = process.env.KIRZNER_ARTICLE_EXPORT_BROWSER_DIR
 assert(root, 'Expected generated CLI packages')
+const screenshots = join(root, 'screenshots')
+await mkdir(screenshots, { recursive: true })
+const viewports = [360, 390, 728, 1280].map(width => ({ width, height: width === 1280 ? 800 : 844 }))
+const diff = ['@@ -1,2 +1,2 @@', '     keep  this context aligned', '-\told  value', '+\tnew  value'].join('\n')
+const inline = 'inline  code\twith a tab'
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(),
 })
+
+async function capture(page, profile, colorScheme, { width, height }) {
+  if (width !== 390 && width !== 1280) return
+  await page.evaluate(() => scrollTo(0, 0))
+  await page.screenshot({ path: join(screenshots, `${profile}-${colorScheme}-${width}x${height}.png`) })
+}
 
 try {
   for (const colorScheme of ['light', 'dark']) {
@@ -31,8 +42,13 @@ try {
     })
     const page = await context.newPage()
     const external = []
+    const errors = []
     page.on('request', request => {
       if (/^https?:/.test(request.url())) external.push(request.url())
+    })
+    page.on('pageerror', error => errors.push(`${page.url()}: ${error.message}`))
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(`${page.url()}: ${message.text()}`)
     })
     await page.goto(pathToFileURL(join(root, 'wechat', 'article.html')).href)
     const article = page.locator('#article')
@@ -45,8 +61,8 @@ try {
     assert.equal(await article.locator('a').count(), 2)
     assert.equal(await article.locator('ol').getAttribute('start'), '3')
     assert.equal(await article.locator('li').filter({ has: page.locator('pre') }).locator('section').count(), 2)
-    for (const width of [360, 390, 728]) {
-      await page.setViewportSize({ width, height: 844 })
+    for (const viewport of viewports) {
+      await page.setViewportSize(viewport)
       const layout = await article.evaluate(node => {
         const css = selector => getComputedStyle(node.querySelector(selector))
         const table = node.querySelector('table').parentElement
@@ -69,7 +85,7 @@ try {
       })
       assert(layout.overflow <= 0, JSON.stringify(layout))
       assert.equal(layout.tableScroll, 'auto')
-      if (width < 400) assert(layout.tableOverflow > 0 && layout.codeOverflow > 0, JSON.stringify(layout))
+      if (viewport.width < 400) assert(layout.tableOverflow > 0 && layout.codeOverflow > 0, JSON.stringify(layout))
       assert.equal(layout.header, 'rgba(128, 128, 128, 0.12)')
       assert.equal(layout.text, '14px')
       assert.equal(layout.inline, '14px')
@@ -79,6 +95,7 @@ try {
       assert.equal(layout.tableText, '14px')
       assert.equal(layout.foreground, colorScheme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)')
       assert.equal(layout.anchor, colorScheme === 'dark' ? 'rgb(145, 192, 255)' : 'rgb(36, 94, 157)')
+      await capture(page, 'wechat', colorScheme, viewport)
     }
 
     await page.getByRole('button', { name: 'Copy body' }).click()
@@ -103,9 +120,42 @@ try {
     assert.equal(await article.locator('[data-export-marker]').count(), 2)
     assert.equal(await article.locator('table, img').count(), 0)
     assert.equal(await page.locator('#wechat-body-size').count(), 0)
-    await page.getByRole('button', { name: 'Copy body' }).click()
-    await page.getByRole('status').filter({ hasText: 'Body copied.' }).waitFor()
-    assert.match(await page.evaluate(() => window.copied['text/html']), /<h2>.*\[IMAGE 2\].*本文首发于/s)
+    const diffBlock = article.locator('blockquote').filter({ hasText: '@@ -1,2 +1,2 @@' })
+    for (const viewport of viewports) {
+      await page.setViewportSize(viewport)
+      await capture(page, 'x', colorScheme, viewport)
+      assert.equal(await diffBlock.innerText(), diff)
+      assert.equal(await article.locator('p code').innerText(), inline)
+      const overflow = await article.evaluate(node =>
+        Math.max(document.documentElement.scrollWidth - innerWidth, node.scrollWidth - node.clientWidth),
+      )
+      assert(overflow <= 0, `X Article overflows by ${overflow}px at ${viewport.width}px`)
+
+      // Wait for a fresh copy on each viewport.
+      await page.evaluate(() => { window.copied = undefined })
+      await page.getByRole('button', { name: 'Copy body' }).click()
+      await page.waitForFunction(() => window.copied?.['text/plain'])
+      const payload = await page.evaluate(() => window.copied)
+      assert(`\n${payload['text/plain']}\n`.includes(`\n${diff}\n`), JSON.stringify(payload['text/plain']))
+      assert(payload['text/plain'].includes(inline))
+      assert.match(payload['text/html'], /<h2>.*\[IMAGE 2\].*本文首发于/s)
+      const pasted = await page.evaluate(html => {
+        const container = document.createElement('div')
+        container.innerHTML = html
+        document.body.append(container)
+        try {
+          return {
+            diff: Array.from(container.querySelectorAll('blockquote'))
+              .find(node => node.textContent.startsWith('@@ -1,2 +1,2 @@')).innerText,
+            inline: container.querySelector('p code').innerText,
+          }
+        } finally {
+          container.remove()
+        }
+      }, payload['text/html'])
+      assert.deepEqual(pasted, { diff, inline })
+    }
+    assert.deepEqual(errors, [])
     assert.deepEqual(external, [])
     await context.close()
   }

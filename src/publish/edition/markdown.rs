@@ -1,7 +1,7 @@
 use super::{
     ExportPlan, ExportProfile, FigureTheme, Locale, Result, escape, invalid, web_url, wechat_url,
 };
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use regex::{Captures, Regex};
 use std::{collections::BTreeMap, fmt::Write as _, ops::Range, sync::LazyLock};
 use url::Url;
@@ -16,6 +16,7 @@ const TABLE_WRAP: &str =
     "max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:10px 0;";
 const PRE: &str = "max-width:100%;overflow-x:auto;box-sizing:border-box;background:#1e1e1e;color:#abb2bf;padding:12px;border-radius:5px;margin:10px 0;";
 const CODE: &str = "font-family:Consolas,Menlo,monospace;";
+const X_CODE: &str = "white-space:pre-wrap;overflow-wrap:anywhere;";
 
 static FIGURES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^\{/\* export-table-figures: ([^\n]+?) \*/\}[ \t]*\n").unwrap()
@@ -42,7 +43,7 @@ static MDX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?sim)^[ \t]*import [^\n]*|^[ \t]*export [^\n]*|<FigureZoomLink\b[^>]*?/\s*>|</?(?:picture|figure|figcaption|div)\b[^>]*>|<source\b[^>]*>").unwrap()
 });
 static HTML_IMAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)<img\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(?im)(?:^[ \t]*)?<img\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap());
 static HTML_IMG_SELECTOR: LazyLock<scraper::Selector> =
     LazyLock::new(|| scraper::Selector::parse("img").unwrap());
 static DETAILS: LazyLock<Regex> = LazyLock::new(|| {
@@ -78,7 +79,7 @@ pub(super) fn prepare(body: &str, plan: &ExportPlan) -> Result<String> {
             "Themed figures require figure_theme: light or dark",
         ));
     }
-    let body = rewrite(&body, &MDX, |_, _| String::new());
+    // Normalize images while their wrappers still establish a Markdown HTML block.
     let body = rewrite(&body, &HTML_IMAGE, |matched, _| {
         let fragment = scraper::Html::parse_fragment(matched);
         fragment
@@ -92,6 +93,7 @@ pub(super) fn prepare(body: &str, plan: &ExportPlan) -> Result<String> {
             })
             .unwrap_or_else(|| matched.into())
     });
+    let body = rewrite(&body, &MDX, |_, _| String::new());
     let body = rewrite(&body, &DETAILS, |_, parts| {
         let title = parts
             .get(1)
@@ -186,27 +188,38 @@ fn image_markdown(reference: &str, alt: &str) -> String {
 
 fn replace_figures(body: &str) -> Result<String> {
     let protected = code_ranges(body);
+    let directives: Vec<_> = FIGURES
+        .captures_iter(body)
+        .filter(|directive| {
+            let start = directive.get(0).unwrap().start();
+            !protected.iter().any(|range| range.contains(&start))
+        })
+        .collect();
+    if directives.is_empty() {
+        return Ok(body.to_owned());
+    }
+
+    // Blank the directives without shifting offsets so the full parse sees
+    // both complete tables and reference definitions elsewhere in the edition.
+    let mut markdown = body.to_owned();
+    for directive in &directives {
+        let whole = directive.get(0).unwrap();
+        let range = whole.start()..whole.end() - 1;
+        markdown.replace_range(range.clone(), &" ".repeat(range.len()));
+    }
+    let mut events = Parser::new_ext(&markdown, OPTIONS).into_offset_iter();
     let mut output = String::new();
     let mut offset = 0;
-    for directive in FIGURES.captures_iter(body) {
+    for directive in directives {
         let whole = directive.get(0).unwrap();
-        if protected.iter().any(|range| range.contains(&whole.start())) {
-            continue;
-        }
-        let remainder = &body[whole.end()..];
-        let Some((Event::Start(Tag::Table(_)), table)) = Parser::new_ext(remainder, OPTIONS)
-            .into_offset_iter()
-            .next()
-        else {
-            return Err(invalid(
-                "An export-table-figures directive must precede a Markdown table",
-            ));
-        };
-        if table.start != 0 {
-            return Err(invalid(
-                "An export-table-figures directive must directly precede its table",
-            ));
-        }
+        let (_, table) = events
+            .find(|(event, range)| {
+                range.start >= whole.end() && matches!(event, Event::Start(Tag::Table(_)))
+            })
+            .filter(|(_, range)| range.start == whole.end())
+            .ok_or_else(|| {
+                invalid("An export-table-figures directive must directly precede its table")
+            })?;
         output.push_str(&body[offset..whole.start()]);
         for entry in directive[1].split(" ; ") {
             let (reference, alt) = entry
@@ -219,22 +232,25 @@ fn replace_figures(body: &str) -> Result<String> {
         }
         // Keep table citations in standalone paragraphs so subsequent
         // indented code keeps its meaning under CommonMark.
-        let table_source = &remainder[table.clone()];
-        let events = Parser::new_ext(table_source, OPTIONS).collect::<Vec<_>>();
-        let mut events = events.iter();
-        while let Some(event) = events.next() {
+        let mut table_events = events
+            .by_ref()
+            .map(|(event, _)| event)
+            .take_while(|event| !matches!(event, Event::End(TagEnd::Table)));
+        while let Some(event) = table_events.next() {
             if let Event::Start(Tag::Link { dest_url, .. }) = event {
-                let label: String = events
+                let mut label = String::new();
+                for part in table_events
                     .by_ref()
-                    .take_while(|event| !matches!(event, Event::End(pulldown_cmark::TagEnd::Link)))
-                    .filter_map(text_event)
-                    .collect();
+                    .take_while(|event| !matches!(event, Event::End(TagEnd::Link)))
+                {
+                    label.push_str(text_event(&part).unwrap_or_default());
+                }
                 let label = escape(&label).replace('[', "&#91;").replace(']', "&#93;");
-                writeln!(output, "[{label}](<{}>)\n", escape(dest_url)).unwrap();
+                writeln!(output, "[{label}](<{}>)\n", escape(&dest_url)).unwrap();
             }
         }
         output.push('\n');
-        offset = whole.end() + table.end;
+        offset = table.end;
     }
     output.push_str(&body[offset..]);
     Ok(output)
@@ -348,7 +364,7 @@ impl<F: FnMut(&str, &str) -> Result<String>> Renderer<'_, F> {
                             "{CODE}{BLUE}font-size:14px;background:rgba(128,128,128,0.12);padding:1px 3px;"
                         )
                     } else {
-                        String::new()
+                        X_CODE.to_owned()
                     };
                     html.push_str(&wrap("code", &style, &escape(text)));
                 }
@@ -379,9 +395,9 @@ impl<F: FnMut(&str, &str) -> Result<String>> Renderer<'_, F> {
                     let code =
                         escape(code.strip_suffix('\n').unwrap_or(&code)).replace('\n', "<br/>");
                     if context.list {
-                        format!("<br/><code>{code}</code><br/>")
+                        format!("<br/>{}<br/>", wrap("code", X_CODE, &code))
                     } else {
-                        wrap("blockquote", "", &code)
+                        wrap("blockquote", X_CODE, &code)
                     }
                 }
             }

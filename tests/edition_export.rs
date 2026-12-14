@@ -89,7 +89,9 @@ fn x_articles_use_localized_footers_upload_markers_and_paste_friendly_blocks() {
         assert!(html.contains("<h2>An offline article</h2>"));
         assert!(html.contains("First heading: wrap one"));
         assert!(html.contains("data-export-marker=\"1\">[IMAGE 1]"));
-        assert!(html.contains("<br/><code>let message"));
+        assert!(html.contains(
+            "<br/><code style=\"white-space:pre-wrap;overflow-wrap:anywhere;\">let message"
+        ));
         assert!(html.contains(expected));
         assert!(!html.contains("<pre"));
         assert!(!html.contains("<table"));
@@ -97,6 +99,76 @@ fn x_articles_use_localized_footers_upload_markers_and_paste_friendly_blocks() {
         assert!(!html.contains("ledger.png"));
         assert!(!html.contains(">\n<"));
         assert!(html.contains("href=\"https://example.net/citation\""));
+    }
+}
+
+#[test]
+fn table_figures_keep_inline_and_reference_citations_in_both_profiles() {
+    let source = r#"---
+title: Synthetic table citations
+---
+{/* export-table-figures: ledger.png | Ledger */}
+| Item | Evidence |
+| --- | --- |
+| Inline | [Inline proof](https://example.org/inline) |
+| Reference | [Reference proof][proof] |
+
+More prose.
+
+[proof]: https://example.org/proof
+"#;
+    for profile in ["wechat_oa/1", "x_article/1"] {
+        let mut plan = plan(profile, "en", true);
+        plan.source_sha256 = sha(source.as_bytes());
+        plan.images.cover = None;
+        plan.images.body.truncate(1);
+        let result = render(source.as_bytes(), &plan, |file| {
+            assert_eq!(file, "ledger.png");
+            Ok(PNG.to_vec())
+        })
+        .unwrap();
+        assert_eq!(result.images.len(), 1);
+        assert!(!result.body_html.contains("Evidence"));
+        assert!(result.body_html.contains("Inline proof"));
+        assert!(result.body_html.contains("Reference proof"));
+        assert!(result.body_html.contains("https://example.org/inline"));
+        assert!(result.body_html.contains("https://example.org/proof"));
+    }
+}
+
+#[test]
+fn ordinary_figures_consume_only_the_approved_image_and_leave_literal_code() {
+    let source = r#"---
+title: Synthetic ordinary figure
+---
+<figure>
+    <img src="body.png" alt="Figure &amp; caption" />
+  <figcaption>A caption.</figcaption>
+</figure>
+
+    <img src="indented.png" alt="Literal indented code" />
+
+```html
+<figure>
+    <img src="fenced.png" alt="Literal fenced code" />
+</figure>
+```
+"#;
+    for profile in ["wechat_oa/1", "x_article/1"] {
+        let mut plan = plan(profile, "en", false);
+        plan.source_sha256 = sha(source.as_bytes());
+        plan.images.cover = None;
+        let result = render(source.as_bytes(), &plan, |file| {
+            assert_eq!(file, "body.png");
+            Ok(PNG.to_vec())
+        })
+        .unwrap();
+        assert_eq!(result.images.len(), 1);
+        assert_eq!(result.images[0].alt, "Figure & caption");
+        assert!(result.body_html.contains("A caption."));
+        for image in ["indented.png", "fenced.png"] {
+            assert!(result.body_html.contains(&format!("src=&quot;{image}")));
+        }
     }
 }
 

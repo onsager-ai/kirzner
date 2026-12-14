@@ -45,6 +45,11 @@ jobs:
         env:
           KIRZNER_ARTICLE_EXPORT_BROWSER_DIR: ${{ runner.temp }}/article-export
         run: node frontend/tests/article-export.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-article-export-screenshots-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/article-export/screenshots/
+          if-no-files-found: error
       - run: cargo build --release --locked --bin kirzner
       - name: CLI smoke and worked example
         run: |
