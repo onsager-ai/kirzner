@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { chromium, webkit } from 'playwright-core'
 import { articlePostUrl, withOwnerFixture } from './owner-fixture.mjs'
-import { syntheticWechatDraftUrl, verifyWechatDraft } from './wechat-draft-fixture.mjs'
+import { verifyWechatDraft } from './wechat-draft-fixture.mjs'
 
 const base = process.env.KIRZNER_TEST_URL || 'http://127.0.0.1:4317'
 const artifacts = 'test-results'
@@ -155,12 +155,13 @@ async function seedPublishing(page) {
   const approved = await workspaceClick(pending.getByRole('button', { name: 'Approve A', exact: true }), 'decide_proposal')
   assert.equal(approved.workspace.experiments.find(item => item.id === experiment_id).decisions.at(-1).approved, true)
   const byPlatform = Object.fromEntries(packages.map(entry => [entry.platform, entry]))
+  let wechatDraft
   for (const { draft } of variants) {
     if (draft === 'wechat_oa') {
       const bundle = await api(`/api/articles/${article.id}/packages/wechat_oa`)
       assert.equal(bundle.attempt_id, byPlatform[draft].attempt_id)
       assert.equal(bundle.package_digest, byPlatform[draft].package_digest)
-      await verifyWechatDraft(page.context().browser(), bundle, { api, command, experimentId: experiment_id })
+      wechatDraft = await verifyWechatDraft(page.context().browser(), bundle, { api, command, experimentId: experiment_id })
       continue
     }
     const { attempt_id, package_digest } = byPlatform[draft]
@@ -178,7 +179,7 @@ async function seedPublishing(page) {
   await api('/api/publish/record', {
     experiment_id, version: 1, package_digest: byPlatform.csdn.package_digest, url: 'https://example.com/posts/csdn',
   })
-  return { article, byPlatform, experiment_id }
+  return { article, byPlatform, experiment_id, wechatDraft }
 }
 
 async function verifyInstallAssets() {
@@ -710,9 +711,10 @@ async function verifyRadar(page, variant, fixture) {
     await page.evaluate(() => window.scrollTo(0, 0))
   }
   const result = platformResults.getByRole('article', { name: variant.name, exact: true })
-  await result.getByText(`synthetic-${variant.draft}-draft`, { exact: true }).waitFor()
+  const draftId = variant.draft === 'wechat_oa' ? fixture.wechatDraft.id : `synthetic-${variant.draft}-draft`
+  await result.getByText(draftId, { exact: true }).waitFor()
   await result.getByText('Digest match', { exact: true }).waitFor()
-  const draftUrl = variant.draft === 'wechat_oa' ? syntheticWechatDraftUrl : `https://example.com/drafts/${variant.draft}`
+  const draftUrl = variant.draft === 'wechat_oa' ? fixture.wechatDraft.url : `https://example.com/drafts/${variant.draft}`
   assert.equal(await result.getByRole('link', { name: 'Draft URL', exact: true }).getAttribute('href'), draftUrl)
   await result.getByText('Publishing checklist and evidence', { exact: true }).click()
   await result.getByRole('region', { name: `${variant.name} publishing checklist`, exact: true }).waitFor()
