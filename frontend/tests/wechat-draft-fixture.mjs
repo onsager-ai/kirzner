@@ -368,6 +368,8 @@ export async function verifyWechatDraft(browser, bundle, { api, command, experim
     'populated conflict', 'no save', 'save acknowledged without persistence', ...controls.keys(),
     'duplicate save', 'lost response after commit', 'lost response without commit', 'matching saved draft',
   ]) {
+    // All scenarios share one Kirzner attempt. A stale prepare would silently deduplicate.
+    if (scenario !== 'populated conflict') await assertState('reconciled')
     const box = createDraftBox(browser, target.key, scenario)
     const ambiguous = scenario.startsWith('lost response')
     const withOther = ambiguous || scenario === 'matching saved draft'
@@ -412,6 +414,9 @@ export async function verifyWechatDraft(browser, bundle, { api, command, experim
         assert.equal(await rowCount(page), 2)
         await assert.rejects(() => findDraftByEditorKey(page, target.key), { message: /^duplicate Draft Box rows/ })
       })
+      await markUnknown(scenario, targetResult.id)
+      await reconcile('SYNTHETIC operator confirmed two conflicting rows and discarded this isolated Draft Box.')
+      assert.deepEqual(box.saves, [target.key, target.key], 'duplicate reconciliation must not save again')
       continue
     }
 
@@ -466,11 +471,18 @@ export async function verifyWechatDraft(browser, bundle, { api, command, experim
           await assertState('prepared_in_editor')
           return { id: await saveEditor(page, 'Acknowledged'), text }
         })
+        // Simulate losing the editor after retry, before independent read-back.
+        await markUnknown('retry awaiting Draft Box read-back', retry.id)
         await inDraftBox(async page => {
           assert.equal(await rowCount(page), expectedRows + 1, 'explicit retry creates exactly one draft')
           assert.equal(await findDraftByEditorKey(page, target.key), retry.id)
           await verifyReadback(page, retry.id, target, retry.text)
         })
+        await inDraftBox(async page => {
+          assert.equal(await findDraftByEditorKey(page, other.key), otherResult.id)
+          await verifyReadback(page, otherResult.id, other, otherResult.text)
+        })
+        await reconcile(`SYNTHETIC retry reopened at ${retry.id} with matching content and the other draft intact.`)
         assert.deepEqual(box.saves, [...initialSaves, target.key])
       }
     } else if (scenario === 'matching saved draft') {
